@@ -68,6 +68,10 @@ XWATCH_AGENT_NAME = "xwatch_agent.js"
 GMAIL_AGENT_NAME = "gmail_agent.js"
 #: Agent DANG VIDEO len YouTube Studio (bridge RIENG qlfpyt:*/qlfp-ytpost*).
 YTPOST_AGENT_NAME = "ytpost_agent.js"
+#: Bo giu PASSKEY theo profile: LUON nap (ke ca che do tay) - la danh tinh cua profile nhu cookie.
+PASSKEY_AGENT_NAME = "passkey_agent.js"
+#: Kho passkey nam TRONG profile (khong mang tien to qlfp- -> di theo goi chuyen may).
+PASSKEY_KHO = "lvc-passkeys.json"
 
 def _asset_path(name: str) -> str:
     """Duong dan toi mot file trong core/assets (chay ca khi da dong goi)."""
@@ -152,53 +156,75 @@ _SEED_JS = r"""
   }
 
   function seed() {
-    var lm, want;
+    var lm, LoginInfo;
     try {
       lm = svc("@mozilla.org/login-manager;1", "nsILoginManager", "logins");
-      var LoginInfo = CMP.Constructor("@mozilla.org/login-manager/loginInfo;1",
-                                      CMP.interfaces.nsILoginInfo, "init");
-      // (origin, formActionOrigin, httpRealm, username, password, userField, passField)
-      want = new LoginInfo(ORIGIN, null, PROXY_REALM, PROXY_USER, PROXY_PASS, "", "");
+      LoginInfo = CMP.Constructor("@mozilla.org/login-manager/loginInfo;1",
+                                  CMP.interfaces.nsILoginInfo, "init");
     } catch (e) { note("LOI khoi tao: " + e); flush(); return; }
 
-    function add() {
-      try {
-        if (typeof lm.addLoginAsync === "function") {
-          lm.addLoginAsync(want).then(
-            function () { note("OK: da them login proxy cho " + ORIGIN); flush(); },
-            function (e) { note("LOI them login: " + e); flush(); }
-          );
-        } else {
-          lm.addLogin(want);
-          note("OK: da them login proxy cho " + ORIGIN);
-          flush();
-        }
-      } catch (e) { note("LOI them login: " + e); flush(); }
-    }
+    // Firefox tra login proxy theo (origin, httpRealm). KHONG biet truoc proxy
+    // khai bao realm gi: nhieu proxy gui header 'Proxy-Authenticate: Basic' KHONG
+    // kem realm -> Firefox hieu la realm RONG ("") va hop thoai hoi mat khau hien
+    // "The site says: moz-proxy://host:port". Nen nap san login cho MOI realm ung
+    // vien (realm do duoc, "" rong, "proxy"); challenge realm nao Firefox cung
+    // khop dung mot cai, khong con phu thuoc viec doan realm cho chuan.
+    function seedOne(realm) {
+      // (origin, formActionOrigin, httpRealm, username, password, userField, passField)
+      var want = new LoginInfo(ORIGIN, null, realm, PROXY_USER, PROXY_PASS, "", "");
 
-    function review(found) {
-      try {
-        for (var i = 0; i < found.length; i++) {
-          if (found[i].username === PROXY_USER) {
-            if (found[i].password === PROXY_PASS) {
-              note("OK: login da dung san, khong doi gi"); flush(); return;
-            }
-            lm.modifyLogin(found[i], want);
-            note("OK: mat khau da doi -> da cap nhat"); flush(); return;
+      function add() {
+        try {
+          if (typeof lm.addLoginAsync === "function") {
+            lm.addLoginAsync(want).then(
+              function () { note("OK: them login proxy " + ORIGIN + " realm=" + JSON.stringify(realm)); flush(); },
+              function (e) { note("LOI them login realm=" + JSON.stringify(realm) + ": " + e); flush(); }
+            );
+          } else {
+            lm.addLogin(want);
+            note("OK: them login proxy " + ORIGIN + " realm=" + JSON.stringify(realm)); flush();
           }
+        } catch (e) { note("LOI them login realm=" + JSON.stringify(realm) + ": " + e); flush(); }
+      }
+
+      function review(found) {
+        try {
+          for (var i = 0; i < found.length; i++) {
+            if (found[i].username === PROXY_USER) {
+              if (found[i].password === PROXY_PASS) {
+                note("OK: login realm=" + JSON.stringify(realm) + " da dung san"); flush(); return;
+              }
+              lm.modifyLogin(found[i], want);
+              note("OK: realm=" + JSON.stringify(realm) + " mat khau doi -> cap nhat"); flush(); return;
+            }
+          }
+          add();
+        } catch (e) { note("LOI review realm=" + JSON.stringify(realm) + ": " + e); flush(); }
+      }
+
+      try {
+        if (typeof lm.searchLoginsAsync === "function") {
+          lm.searchLoginsAsync({ origin: ORIGIN, httpRealm: realm })
+            .then(review, function (e) { note("searchLoginsAsync loi realm=" + JSON.stringify(realm) + ": " + e); add(); });
+        } else {
+          add();
         }
-        add();
-      } catch (e) { note("LOI review: " + e); flush(); }
+      } catch (e) { note("searchLoginsAsync nem loi realm=" + JSON.stringify(realm) + ": " + e); add(); }
     }
 
-    try {
-      if (typeof lm.searchLoginsAsync === "function") {
-        lm.searchLoginsAsync({ origin: ORIGIN, httpRealm: PROXY_REALM })
-          .then(review, function (e) { note("searchLoginsAsync loi: " + e); add(); });
-      } else {
-        add();
-      }
-    } catch (e) { note("searchLoginsAsync nem loi: " + e); add(); }
+    var REALMS = (typeof PROXY_REALMS !== "undefined" && PROXY_REALMS && PROXY_REALMS.length)
+                 ? PROXY_REALMS : [PROXY_REALM];
+    // Proxy gui 'Proxy-Authenticate: Basic' KHONG realm -> Firefox (LoginManagerAuthPrompter
+    // ._getAuthTarget) lay realm = CHINH origin "moz-proxy://host:port" (hop thoai hien
+    // "The site says: moz-proxy://..."). Thieu realm nay la hop thoai hoi mat khau van bat (loi 21/11).
+    REALMS = REALMS.concat([ORIGIN]);
+    var seen = {};
+    for (var r = 0; r < REALMS.length; r++) {
+      var realm = (REALMS[r] == null) ? "" : String(REALMS[r]);
+      if (seen.hasOwnProperty("r:" + realm)) { continue; }
+      seen["r:" + realm] = true;
+      seedOne(realm);
+    }
   }
 
   function start() {
@@ -340,29 +366,68 @@ def detect_realm(proxy: Proxy, timeout: float = 6.0) -> str:
     """
     if not proxy.enabled or proxy.is_socks:
         return DEFAULT_REALM
+    # Hoi bang GET roi CONNECT (trinh duyet vao https bang CONNECT). Thu vai lan: proxy ban thi
+    # lan dau co the khong tra loi.
+    hoi = (
+        b"GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n",
+        b"CONNECT www.example.com:443 HTTP/1.1\r\nHost: www.example.com:443\r\n\r\n",
+    )
+    for lan in range(2):
+        for goi in hoi:
+            realm = _realm_trong(_hoi_proxy(proxy, goi, timeout))
+            if realm is not None:
+                return realm
+    return DEFAULT_REALM
+
+
+def _hoi_proxy(proxy: Proxy, goi: bytes, timeout: float) -> bytes:
+    """Gui mot yeu cau KHONG kem user/pass, tra ve phan dau cau tra loi (407).
+
+    Proxy (sing-box...) gui 407 roi NGAT ket noi dot ngot (RST): lan ``recv`` sau nem loi --
+    PHAI giu phan da nhan, khong duoc vut di (loi cu: mat header realm -> Firefox hoi mat khau).
+    """
+    data = b""
     try:
         with socket.create_connection((proxy.host, proxy.port), timeout=timeout) as sock:
             sock.settimeout(timeout)
-            sock.sendall(
-                b"GET http://example.com/ HTTP/1.1\r\n"
-                b"Host: example.com\r\n"
-                b"Connection: close\r\n\r\n"
-            )
-            data = b""
-            while len(data) < 4096:
-                chunk = sock.recv(1024)
+            sock.sendall(goi)
+            while len(data) < 4096 and b"\r\n\r\n" not in data:
+                try:
+                    chunk = sock.recv(1024)
+                except OSError:
+                    break
                 if not chunk:
                     break
                 data += chunk
     except OSError:
-        return DEFAULT_REALM
+        pass
+    return data
 
+
+def _realm_trong(data: bytes) -> Optional[str]:
+    """Realm trong header Proxy-Authenticate (co hoac khong dau nhay). Khong co header -> None."""
     match = re.search(
-        rb'Proxy-Authenticate:\s*\w+\s+realm="([^"]*)"', data, re.IGNORECASE
+        rb'Proxy-Authenticate:[^\r\n]*?realm\s*=\s*(?:"([^"]*)"|([^\s,;]+))', data, re.IGNORECASE
     )
-    if match:
-        return match.group(1).decode("latin-1", "replace")
-    return DEFAULT_REALM
+    if not match:
+        return None
+    return (match.group(1) if match.group(1) is not None else match.group(2)).decode("latin-1", "replace")
+
+
+def realm_candidates(realm: str) -> list:
+    """Danh sach realm UNG VIEN de nap login proxy, giu thu tu uu tien.
+
+    Firefox khop login proxy theo (origin, httpRealm). Khong doan chac duoc proxy
+    khai bao realm gi (nhieu proxy gui 'Proxy-Authenticate: Basic' KHONG kem realm
+    -> Firefox hieu realm RONG). Nap ca ba: realm do duoc + "" (rong) + "proxy" de
+    challenge realm nao cung khop mot cai. Tra ve list da bo trung, giu thu tu.
+    """
+    out = []
+    for r in (realm, "", DEFAULT_REALM):
+        r = "" if r is None else str(r)
+        if r not in out:
+            out.append(r)
+    return out
 
 
 def _pref_lines(proxy: Proxy) -> str:
@@ -458,6 +523,7 @@ LENH_AGENT = (
     "qlfp-upload.json", "qlfp-create.json", "qlfp-weblogin.json", "qlfp-msg.json",
     "qlfp-bm.json", "qlfp-watch.json", "qlfp-xlogin.json", "qlfp-xpost.json",
     "qlfp-xwatch.json", "qlfp-nord.json", "qlfp-gmail.json", "qlfp-ytpost.json",
+    "qlfp-pk.json",
 )
 
 #: CHE DO TAY: file nay nam trong profile luc Firefox KHOI DONG -> mozilla.cfg KHONG nap
@@ -744,6 +810,12 @@ lockPref("dom.min_background_timeout_value", 4);
 // khi duoc chon THAT. testmode: window.focus() cua agent duoc GIA LAP ben trong Firefox (khong
 // keo cua so len truoc, khong gianh ban phim cua nguoi dung) -> trang lay lai tieu diem.
 lockPref("focusmanager.testmode", true);
+// Hop "Update available - Firefox couldn't update automatically" (anh 22/11) che goc phai.
+// Tool tu quan ban Firefox Portable -> TAT han kiem tra cap nhat cua Firefox.
+lockPref("app.update.disabledForTesting", true);
+lockPref("app.update.auto", false);
+lockPref("app.update.checkInstallTime", false);
+lockPref("app.update.doorhanger", false);
 """
 
 
@@ -1563,6 +1635,80 @@ _SKIP_LOADER_JS = """
 """
 
 
+# Bo giu passkey: kho la file trong profile, MOI thao tac ghi di qua tien trinh chinh (mot noi ghi,
+# khong dam nhau giua cac tab). KHONG co lenh mang nao. Kho hong (khong doc duoc) thi TU CHOI ghi -
+# ghi de la mat het khoa.
+_PASSKEY_LOADER_JS = """
+(function () {
+  var KHO = "%(kho)s";
+  var CMD = "qlfp-pk.json";
+  var RESULT = "qlfp-pk-result.json";
+  var NHAT = [];
+  function profileFile(name) { var f = Services.dirsvc.get("ProfD", Ci.nsIFile); f.append(name); return f; }
+  function readText(name) {
+    try {
+      var f = profileFile(name); if (!f.exists()) { return ""; }
+      var stream = Cc["@mozilla.org/network/file-input-stream;1"].createInstance(Ci.nsIFileInputStream);
+      stream.init(f, 0x01, 0, 0);
+      var conv = Cc["@mozilla.org/intl/converter-input-stream;1"].createInstance(Ci.nsIConverterInputStream);
+      conv.init(stream, "UTF-8", 0, 0);
+      var out = "", chunk = {}; while (conv.readString(4096, chunk) !== 0) { out += chunk.value; }
+      conv.close(); return out;
+    } catch (e) { return ""; }
+  }
+  function writeText(name, text) {
+    var f = profileFile(name);
+    var out = Cc["@mozilla.org/network/file-output-stream;1"].createInstance(Ci.nsIFileOutputStream);
+    out.init(f, 0x02 | 0x08 | 0x20, 420, 0);
+    var conv = Cc["@mozilla.org/intl/converter-output-stream;1"].createInstance(Ci.nsIConverterOutputStream);
+    conv.init(out, "UTF-8"); conv.writeString(text); conv.close();
+  }
+  function docKho() {
+    var t = readText(KHO);
+    if (!t) { return profileFile(KHO).exists() ? null : { v: 1, ds: [] }; }
+    try { var d = JSON.parse(t); return (d && Array.isArray(d.ds)) ? d : null; } catch (e) { return null; }
+  }
+  function ghiKho(d) {
+    try {
+      var cu = profileFile(KHO);
+      if (cu.exists()) {
+        var bak = profileFile(KHO + ".bak"); if (bak.exists()) { bak.remove(false); }
+        cu.copyTo(null, KHO + ".bak");
+      }
+      d.v = 1; writeText(KHO, JSON.stringify(d));
+      return true;
+    } catch (e) { Services.console.logStringMessage("passkey ghi kho loi: " + e); return false; }
+  }
+  try {
+    Services.ppmm.addMessageListener("qlfppk:doc", function () { return readText(KHO); });
+    Services.ppmm.addMessageListener("qlfppk:them", function (msg) {
+      var muc = (msg.data || {}).muc, d = docKho();
+      if (!d || !muc || !muc.id || !muc.khoa) { return "loi"; }
+      d.ds = d.ds.filter(function (m) { return m && m.id !== muc.id; });
+      d.ds.push(muc);
+      return ghiKho(d) ? "ok" : "loi";
+    });
+    Services.ppmm.addMessageListener("qlfppk:dung", function (msg) {
+      var x = msg.data || {}, d = docKho(), doi = false;
+      if (!d) { return; }
+      d.ds.forEach(function (m) { if (m && m.id === x.id) { m.dung_cuoi = x.luc || Date.now(); m.lan = (m.lan || 0) + 1; doi = true; } });
+      if (doi) { ghiKho(d); }
+    });
+    Services.ppmm.addMessageListener("qlfppk:cmd", function () { return readText(CMD); });
+    Services.ppmm.addMessageListener("qlfppk:report", function (msg) {
+      var data = msg.data || {}; data.at = Date.now();
+      NHAT.push(data); if (NHAT.length > 40) { NHAT.shift(); }
+      if (!readText(CMD)) { return; }
+      try { writeText(RESULT, JSON.stringify({ moi: data, log: NHAT })); } catch (e) {}
+    });
+    var agentFile = Services.dirsvc.get("GreD", Ci.nsIFile);
+    agentFile.append("%(agent)s");
+    if (agentFile.exists()) { Services.ppmm.loadProcessScript(Services.io.newFileURI(agentFile).spec, true); }
+  } catch (e) { Services.console.logStringMessage("passkey agent loi: " + e); }
+})();
+"""
+
+
 def render(
     proxy: Proxy,
     realm: str = DEFAULT_REALM,
@@ -1593,11 +1739,14 @@ def render(
     if proxy.enabled:
         parts += [
             "",
-            f"var PROXY_HOST  = {json.dumps(proxy.host)};",
+            # Ten may proxy luon CHU THUONG: Firefox ha chu thuong host truoc khi tim mat khau
+            # (moz-proxy://lvc1.ddns.net:10003); luu "Lvc1.ddns.net" la khong khop -> hop hoi mat khau.
+            f"var PROXY_HOST  = {json.dumps(proxy.host.strip().lower())};",
             f"var PROXY_PORT  = {proxy.port};",
             f"var PROXY_USER  = {json.dumps(proxy.username)};",
             f"var PROXY_PASS  = {json.dumps(proxy.password)};",
-            f"var PROXY_REALM = {json.dumps(realm)};",
+            f"var PROXY_REALM  = {json.dumps(realm)};",
+            f"var PROXY_REALMS = {json.dumps(realm_candidates(realm))};",
             "",
             _pref_lines(proxy),
             "",
@@ -1637,6 +1786,7 @@ def render(
     parts.append(_XWATCH_LOADER_JS % {"agent": XWATCH_AGENT_NAME})
     parts.append(_GMAIL_LOADER_JS % {"agent": GMAIL_AGENT_NAME})
     parts.append(_YTPOST_LOADER_JS % {"agent": YTPOST_AGENT_NAME})
+    parts.append(_PASSKEY_LOADER_JS % {"agent": PASSKEY_AGENT_NAME, "kho": PASSKEY_KHO})
     return "\n".join(parts)
 
 
@@ -1719,6 +1869,9 @@ def install(
         # Agent dang nhap NordVPN: nam im toi khi co qlfp-nord.json.
         _write(os.path.join(folder, NORD_AGENT_NAME),
                _asset(NORD_AGENT_NAME), bom=True)
+        # Bo giu passkey theo profile: luon nap, khong goi mang.
+        _write(os.path.join(folder, PASSKEY_AGENT_NAME),
+               _asset(PASSKEY_AGENT_NAME), bom=True)
 
         written.append(folder)
     return written

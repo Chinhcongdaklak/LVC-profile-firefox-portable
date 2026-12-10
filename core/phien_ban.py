@@ -10,7 +10,7 @@ Module nay KHONG import gi cua du an de phat_hanh.py / capnhat.py doc duoc ma kh
 theo giao dien.
 """
 
-PHIEN_BAN = "1.5.1"
+PHIEN_BAN = "1.6.3"
 
 #: Kho PHAT HANH tren GitHub (chi chua Releases, ma nguon o kho khac).
 KHO_GITHUB = "Chinhcongdaklak/congprofile"
@@ -22,6 +22,12 @@ TEN_EXE = "LVC firefox.exe"
 #: hong ("URL can't contain control characters" — loi that lan phat hanh dau 29/09), (2) GitHub
 #: tu doi dau cach thanh dau cham. Bo cap nhat tai tep nay roi luu thanh TEN_EXE.
 TEN_TEP_PHAT_HANH = "LVC.firefox.exe"
+
+#: Ten exe CU (truoc 22/10). May dang chay ban <= 1.5.1 co bo cap nhat CU chi tim tep
+#: "LVC.Manager.Profile.exe" tren Release va luu thanh "LVC Manager Profile.exe" -> phat hanh
+#: phai day KEM tep ten cu (cung noi dung), khong thi may do mai ket o 1.5.1 (loi that 21/11).
+TEN_EXE_CU = ("LVC Manager Profile.exe",)
+TEN_TEP_PHAT_HANH_CU = ("LVC.Manager.Profile.exe",)
 
 #: Bo cap nhat rieng (khong trung LVCUpdate.exe cua Video Slide neu de chung thu muc).
 TEN_UPDATER = "LVCProfileUpdate.exe"

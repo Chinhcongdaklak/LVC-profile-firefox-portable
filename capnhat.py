@@ -52,6 +52,9 @@ KHO = "Chinhcongdaklak/congprofile"
 TEN_EXE = "LVC firefox.exe"
 #: Ten tep dinh kem tren Release (khong dau cach — GitHub doi dau cach thanh dau cham).
 TEN_TEP_PHAT_HANH = "LVC.firefox.exe"
+#: Ten exe CU (truoc 22/10/2026). Thu muc cai tu ban cu chi co file nay (loi that 21/11: cap nhat
+#: xong van mo file ten cu 1.5.1) -> cap nhat thi thay CA file ten cu cho loi tat cu van chay.
+TEN_EXE_CU = ("LVC Manager Profile.exe",)
 TEN_MO_TA = "capnhat.json"
 TEN_FILE_PHIEN_BAN = "phien_ban.txt"
 API = "https://api.github.com/repos/%s/releases/latest" % KHO
@@ -216,14 +219,20 @@ def cho_nha_file(duong_exe, giay=15.0, _ngu=time.sleep):
     return False
 
 
+def exe_cu_co_mat(goc):
+    """Cac file exe TEN CU dang nam trong thu muc cai."""
+    return [os.path.join(goc, t) for t in TEN_EXE_CU if os.path.isfile(os.path.join(goc, t))]
+
+
 def thay_file(goc, tep_moi, ban_moi, log=None):
     """Đưa file vừa tải vào đúng chỗ. Trả "" nếu xong, hoặc câu lỗi đọc được."""
     log = log or (lambda _m: None)
     dich = os.path.join(goc, TEN_EXE)
     cu = dich + ".cu"
-    if dang_chay(dich):
-        return ("%s ĐANG CHẠY nên không thay được.\n"
-                "Hãy đóng tool rồi bấm lại." % TEN_EXE)
+    for p in [dich] + exe_cu_co_mat(goc):
+        if dang_chay(p):
+            return ("%s ĐANG CHẠY nên không thay được.\n"
+                    "Hãy đóng tool rồi bấm lại." % os.path.basename(p))
     try:
         if os.path.exists(cu):
             os.remove(cu)
@@ -240,6 +249,14 @@ def thay_file(goc, tep_moi, ban_moi, log=None):
         except OSError:
             pass
         return "Không thay được file: %s" % e
+    # File ten CU (loi tat ngoai Desktop con tro vao no) -> chep de bang ban moi.
+    for p in exe_cu_co_mat(goc):
+        try:
+            shutil.copy2(dich, p + ".tai_tam")
+            os.replace(p + ".tai_tam", p)
+            log("🔁 Đã thay luôn %s (tên cũ) bằng bản mới." % os.path.basename(p))
+        except OSError as e:
+            log("⚠️ Không thay được %s: %s — hãy mở %s." % (os.path.basename(p), e, TEN_EXE))
     try:
         with open(os.path.join(goc, TEN_FILE_PHIEN_BAN), "w", encoding="utf-8") as f:
             f.write(ban_moi)
@@ -294,9 +311,10 @@ class BoCapNhat:
                 self.log("   " + d)
 
         dich = os.path.join(self.goc, TEN_EXE)
-        if cho_nha_file(dich):
-            return False, ("⚠️ %s ĐANG CHẠY. Hãy đóng tool rồi chạy lại bộ cập nhật."
-                           % TEN_EXE)
+        for p in [dich] + exe_cu_co_mat(self.goc):
+            if cho_nha_file(p):
+                return False, ("⚠️ %s ĐANG CHẠY. Hãy đóng tool rồi chạy lại bộ cập nhật."
+                               % os.path.basename(p))
 
         tam = os.path.join(self.goc, TEN_EXE + ".tai_tam")
         self.log("⬇️ Đang tải %s (%.1f MB)..." % (ban, (co_lon or 0) / 1048576.0))

@@ -24,6 +24,9 @@ for _ten, _ma in (("COOKIE_CHET", tt.COOKIE_CHET), ("CHUA_RO", tt.LOI)):
         _MA[_gt] = _ma
 
 
+from core import proxy_acc  # noqa: E402
+
+
 def cookie_cua_acc(manager, account) -> str:
     """Cookie de check: uu tien cookie TUOI trong profile (co c_user), khong co thi cookie da luu.
     (Truoc day la App._cookie_cua_acc.)"""
@@ -31,9 +34,12 @@ def cookie_cua_acc(manager, account) -> str:
         if manager.is_installed(account):
             found = cookie_module.read_from_profile(manager.profile_dir(account))
             if any(c.name == "c_user" for c in found):
-                return cookie_module.to_json(found)
+                tuoi = cookie_module.to_json(found)
+                proxy_acc.dang_ky(account, tuoi)     # cookie tuoi -> van do ra dung proxy acc
+                return tuoi
     except Exception:  # noqa: BLE001
         pass
+    proxy_acc.dang_ky(account)
     return account.cookie or ""
 
 

@@ -42,7 +42,8 @@ NHAN_GROUP = "Nhóm"
 
 #: Hai kieu dat lich.
 #: Nhan loai tab con trong khung "Auto dang fanpage" (dung cho hop thoai Them tab).
-NHAN_TAB_LOAI = {"page": "Công khai", "lich": "Đặt lịch", "group": "Nhóm"}
+NHAN_TAB_LOAI = {"page": "Công khai", "lich": "Đặt lịch", "group": "Nhóm",
+                 "page_tt": "Trực tiếp fanpage", "canhan": "Trực tiếp cá nhân"}
 NHAN_LIST = "Theo danh sách giờ"
 NHAN_DELAY = "Cách nhau N phút"
 
@@ -116,9 +117,13 @@ class JobPanel(ctk.CTkFrame):
         self.platform = getattr(self.manager, "platform", "fb")
         # Nen tang "dang len acc" (khong co ID fanpage): X.com va YouTube.
         self.acc_rieng = self.platform in ("x", "yt")
+        # Dang thang len trang ca nhan Facebook: cung la kieu "dang len acc".
+        if job.config.is_canhan:
+            self.acc_rieng = True
         self.nhan_nen = {"x": "X", "yt": "YouTube"}.get(self.platform, "Facebook")
         self.trang_nen = {"x": "https://x.com/home",
-                          "yt": "https://studio.youtube.com/"}.get(self.platform, "")
+                          "yt": "https://studio.youtube.com/",
+                          "fb": "https://www.facebook.com/me"}.get(self.platform, "")
 
         self._build()
         self._load_from_config()
@@ -225,11 +230,12 @@ class JobPanel(ctk.CTkFrame):
         # X: khong co ID fanpage -- bai len TUONG acc da chon. Chi mot dong chu
         # + nut mo x.com bang profile cua acc de nguoi dung kiem tra dang nhap.
         self.x_row = ctk.CTkFrame(khung2, fg_color="transparent")
-        mo_ta = {"yt": "Kênh YouTube của acc đã chọn (video lên kênh đó)"}.get(
+        mo_ta = {"yt": "Kênh YouTube của acc đã chọn (video lên kênh đó)",
+                 "fb": "Trang cá nhân của acc đã chọn (video/ảnh/chữ, để Công khai)"}.get(
             self.platform, "Tường acc X đã chọn (bài đăng lên trang cá nhân x.com)")
-        nut = {"yt": "🌐 Mở YouTube Studio"}.get(self.platform, "🌐 Mở x.com")
+        nut = {"yt": "🌐 Mở YouTube Studio", "fb": "🌐 Mở trang cá nhân"}.get(self.platform, "🌐 Mở x.com")
         ctk.CTkLabel(self.x_row, text=mo_ta, text_color="gray60").pack(side="left")
-        ctk.CTkButton(self.x_row, text=nut, width=150 if self.platform == "yt" else 110,
+        ctk.CTkButton(self.x_row, text=nut, width=110 if self.platform == "x" else 150,
                       fg_color="#1f6aa5", command=self._open_x).pack(side="left", padx=(10, 0))
 
         # YouTube co HAI KIEU dang: Shorts (video doc <= 3 phut) va Video dai. YouTube tu
@@ -270,6 +276,18 @@ class JobPanel(ctk.CTkFrame):
         self.times_entry.pack(side="left", fill="x", expand=True)
         ctk.CTkButton(self.times_row, text="Mặc định", width=90, fg_color="gray45",
                       command=self._default_times).pack(side="left", padx=(6, 0))
+        # Lech gio ngau nhien (AN/TAT mac dinh): moc 9:00 -> dang random 8:58..9:02.
+        self.lech_var = tk.BooleanVar(value=False)
+        ctk.CTkCheckBox(self.times_row, text="🎲 Lệch giờ", width=20,
+                        variable=self.lech_var, command=self._toggle_lech).pack(
+            side="left", padx=(10, 2))
+        self.lech_phut_box = ctk.CTkFrame(self.times_row, fg_color="transparent")
+        ctk.CTkLabel(self.lech_phut_box, text="±", text_color="gray60").pack(side="left")
+        self.lech_entry = ctk.CTkEntry(self.lech_phut_box, width=42)
+        self.lech_entry.pack(side="left", padx=2)
+        self.lech_entry.bind("<FocusOut>", lambda _e: self._save_from_ui(quiet=True))
+        ctk.CTkLabel(self.lech_phut_box, text="phút (vd 9:00 → 8:58–9:02)",
+                     text_color="gray60").pack(side="left")
 
         self.delay_row = ctk.CTkFrame(khung3, fg_color="transparent")
         ctk.CTkLabel(self.delay_row, text="Cứ cách", anchor="w").pack(side="left")
@@ -294,7 +312,14 @@ class JobPanel(ctk.CTkFrame):
         self.method_label = ctk.CTkLabel(khung4, text="Cách đăng", anchor="w")
         self.method_menu = ctk.CTkOptionMenu(
             khung4, width=200, values=[NHAN_BROWSER, NHAN_API], command=self._pick_method)
-        if not self.auto.config.is_group and self.platform != "x":
+        # Dang thang (fanpage / ca nhan): gan nhan AI vao bai, mac dinh BAT (nguoi dung 10/12).
+        self.nhan_ai_var = tk.BooleanVar(value=True)
+        if self.auto.config.is_truc_tiep:
+            ctk.CTkSwitch(khung4, text="🏷 Gắn nhãn AI", variable=self.nhan_ai_var,
+                          command=lambda: self._save_from_ui(quiet=True)).pack(
+                side="left", padx=(6, 10), pady=10)
+        if (not self.auto.config.is_group and self.platform != "x"
+                and not self.auto.config.is_truc_tiep):
             self.method_label.pack(side="left", padx=(10, 4))
             self.method_menu.pack(side="left", pady=10)
         ctk.CTkButton(khung4, text="💾 Lưu", width=80, command=self._save_from_ui).pack(
@@ -313,6 +338,20 @@ class JobPanel(ctk.CTkFrame):
             khung4, text="", anchor="e", text_color="#2f7d4f",
             font=ctk.CTkFont(size=22, weight="bold"))
         self.countdown.pack(side="right", padx=(0, 4))
+
+        # --- Follow + view video cua page (cho khoanh do cua nguoi dung 23/11) ---
+        self.tk_label = None
+        if (self.platform == "fb" and not self.auto.config.is_group
+                and getattr(self.app, "thong_ke_page", None) is not None):
+            khung_tk = ctk.CTkFrame(self)
+            khung_tk.pack(fill="x", padx=PAD, pady=(0, 2))
+            ctk.CTkLabel(khung_tk, text="📈 Thống kê page", font=dam, anchor="w").pack(
+                side="left", padx=10, pady=6)
+            self.tk_label = ctk.CTkLabel(khung_tk, text="", anchor="w", justify="left")
+            self.tk_label.pack(side="left", fill="x", expand=True, padx=(6, 6), pady=6)
+            ctk.CTkButton(khung_tk, text="↻ Cập nhật", width=100,
+                          command=self._cap_nhat_tk).pack(side="right", padx=10, pady=6)
+            self._ve_tk()
 
         # --- Phan duoi ---
         # Nhom: chia doi -- trai la bang "Bai cho dang", phai la "Nhat ky".
@@ -450,8 +489,12 @@ class JobPanel(ctk.CTkFrame):
         hang(2, "Múi giờ quốc gia đăng bài")
         o_tz = ctk.CTkFrame(wrap, fg_color="transparent")
         o_tz.grid(row=2, column=1, sticky="ew", padx=(0, 14), pady=(14, 2))
-        self.tz_menu = ctk.CTkOptionMenu(o_tz, width=280, values=ld.danh_sach_nhan(),
-                                         command=lambda _v: self._lich_nhap_doi())
+        # KHONG dung CTkOptionMenu: 72 mui gio -> menu tkinter dai hon man hinh, Windows day
+        # menu len DE LEN con tro; nha chuot la chon nham muc dang nam duoi con tro (Sec, Romania,
+        # Tho Nhi Ky...) va tool LUU luon -> "tu nhay mui gio" (nguoi dung bao 25/11).
+        from .chon_nhanh import ChonNhanhCombo
+        self.tz_menu = ChonNhanhCombo(o_tz, width=280, values=ld.danh_sach_nhan(),
+                                      command=lambda _v: self._lich_nhap_doi())
         self.tz_menu.pack(side="left")
         # Gio HIEN TAI o nuoc do -- de nguoi dung biet ben do dang la ngay may.
         self.lich_bay_gio = ctk.CTkLabel(o_tz, text="", text_color="gray55", anchor="w")
@@ -463,7 +506,6 @@ class JobPanel(ctk.CTkFrame):
         hang(3, "Múi giờ của acc đăng bài")
         o_tza = ctk.CTkFrame(wrap, fg_color="transparent")
         o_tza.grid(row=3, column=1, sticky="ew", padx=(0, 14), pady=(14, 2))
-        from .chon_nhanh import ChonNhanhCombo
         self.tz_acc_menu = ChonNhanhCombo(
             o_tza, width=280, values=[ld.NHAN_TU_DONG] + ld.danh_sach_nhan(),
             command=lambda _v: self._lich_nhap_doi())
@@ -597,7 +639,16 @@ class JobPanel(ctk.CTkFrame):
     def _save_lich(self, cfg) -> None:
         """O nhap cua trang LICH -> cau hinh. So sai thi giu mac dinh, khong chan Luu."""
         from core import lich_dang as ld
-        cfg.mui_gio = ld.iana_tu_nhan(self.tz_menu.get())
+        moi = ld.iana_tu_nhan(self.tz_menu.get())
+        # Mui gio trang DOI -> ghi NHAT KY (kem gio): nguoi dung bao "tu nhay mui gio" (25/11),
+        # co dong nay thi biet chinh xac no doi luc nao.
+        if cfg.mui_gio and moi and moi != cfg.mui_gio:
+            try:
+                self.auto.note(f"Đổi 'Múi giờ quốc gia đăng bài': {cfg.mui_gio} → {moi} "
+                               "(chọn ở ô múi giờ của trang này).")
+            except Exception:  # noqa: BLE001
+                pass
+        cfg.mui_gio = moi
         chon_a = (self.tz_acc_menu.get() or "").strip()
         cfg.mui_gio_acc = "" if chon_a in ("", ld.NHAN_TU_DONG) else ld.iana_tu_nhan(chon_a)
         cfg.gio_bat_dau = (self.e_bat_dau.get() or "").strip()
@@ -1098,7 +1149,8 @@ class JobPanel(ctk.CTkFrame):
                 self.after(0, lambda u=url: self.app.set_status(f"Đang tải lại: {u[:60]}..."))
                 try:
                     if it.get("kind") == "video":
-                        path = dl.download_video(url, folder, cookiefile=cookiefile, base=base)
+                        path = dl.download_video(url, folder, cookiefile=cookiefile, base=base,
+                                                 proxy=proxy)
                     else:
                         ext = ".jpg"
                         import re as _re
@@ -1348,11 +1400,16 @@ class JobPanel(ctk.CTkFrame):
                                       or autoup_module.SPAM_NGAY_MAC_DINH))
         self._show_kind_row()
         self.delete_var.set(bool(cfg.delete_after))
+        self.nhan_ai_var.set(bool(getattr(cfg, "nhan_ai", True)))
         self.enabled_var.set(bool(cfg.enabled))
         self.method_menu.set(NHAN_API if cfg.method == "api" else NHAN_BROWSER)
         self.mode_menu.set(NHAN_DELAY if cfg.schedule_mode == "delay" else NHAN_LIST)
         self.delay_entry.delete(0, "end")
         self.delay_entry.insert(0, str(cfg.delay_minutes or 60))
+        self.lech_var.set(bool(getattr(cfg, "gio_lech_bat", False)))
+        self.lech_entry.delete(0, "end")
+        self.lech_entry.insert(0, str(getattr(cfg, "gio_lech_phut", None) or 2))
+        self._show_lech()
         if cfg.is_lich:
             self._load_lich(cfg)
         self._show_mode_row()
@@ -1442,8 +1499,16 @@ class JobPanel(ctk.CTkFrame):
         except ValueError:
             pass
         cfg.delete_after = bool(self.delete_var.get())
+        cfg.nhan_ai = bool(self.nhan_ai_var.get())
         cfg.enabled = bool(self.enabled_var.get())
         cfg.method = "api" if self.method_menu.get() == NHAN_API else "browser"
+        cfg.gio_lech_bat = bool(self.lech_var.get())
+        try:
+            lp = int((self.lech_entry.get() or "").strip())
+            if lp >= 0:
+                cfg.gio_lech_phut = lp
+        except ValueError:
+            pass
         self.auto.save()
         # Go lai gio thi hien ban da chuan hoa (7:00 -> 07:00).
         self.times_entry.delete(0, "end")
@@ -1455,6 +1520,17 @@ class JobPanel(ctk.CTkFrame):
     def _default_times(self) -> None:
         self.times_entry.delete(0, "end")
         self.times_entry.insert(0, ", ".join(autoup_module.DEFAULT_TIMES))
+        self._save_from_ui(quiet=True)
+
+    def _show_lech(self) -> None:
+        """Hien o nhap so phut lech chi khi bat '🎲 Lệch giờ' (an mac dinh)."""
+        if self.lech_var.get():
+            self.lech_phut_box.pack(side="left", padx=(2, 0))
+        else:
+            self.lech_phut_box.pack_forget()
+
+    def _toggle_lech(self) -> None:
+        self._show_lech()
         self._save_from_ui(quiet=True)
 
     # ---------------------------------------------------------------- thu muc
@@ -1752,7 +1828,7 @@ class JobPanel(ctk.CTkFrame):
     def _open_x(self) -> None:
         """Mo trang cua nen tang bang profile cua acc dau danh sach -- kiem tra dang nhap."""
         acc = self.account()
-        ten = "Mở x.com" if self.platform == "x" else "Mở YouTube Studio"
+        ten = {"x": "Mở x.com", "yt": "Mở YouTube Studio"}.get(self.platform, "Mở trang cá nhân")
         if acc is None:
             messagebox.showinfo(ten, f"Chưa chọn acc {self.nhan_nen}.", parent=self.app)
             return
@@ -1768,7 +1844,7 @@ class JobPanel(ctk.CTkFrame):
             self.acc_store.mark_opened(acc.id)
 
         threading.Thread(target=work, daemon=True).start()
-        self.app.set_status(f"Đang mở {'x.com' if self.platform == 'x' else 'YouTube Studio'} "
+        self.app.set_status(f"Đang {ten[0].lower()}{ten[1:]} "
                             f"bằng acc {acc.id}...")
 
     def _show_mode_row(self) -> None:
@@ -2145,6 +2221,31 @@ class JobPanel(ctk.CTkFrame):
         except Exception:  # noqa: BLE001
             pass
 
+    def _page_id_tk(self) -> str:
+        return str(self.auto.config.page_id or "").strip().strip("/").split("/")[-1]
+
+    def _ve_tk(self) -> None:
+        """Ve lai o follow / view video cua page dang mo (doc kho, khong goi mang)."""
+        if self.tk_label is None:
+            return
+        from core import page_thong_ke as ptk
+        pid = self._page_id_tk()
+        if not pid:
+            chu = "Chưa nhập ID fanpage ở hàng “Đăng lên”."
+        else:
+            tt = self.app.thong_ke_page.tom_tat(pid)
+            chu = ptk.chi_tiet(tt) if tt else "Chưa có số liệu — bấm ↻ Cập nhật (tool tự lấy token)."
+        if self.tk_label.cget("text") != chu:
+            self.tk_label.configure(text=chu)
+
+    def _cap_nhat_tk(self) -> None:
+        if not self._page_id_tk():
+            self.app.set_status("Chưa nhập ID fanpage.")
+            return
+        if hasattr(self.app, "cap_nhat_thong_ke_page"):
+            self.app.cap_nhat_thong_ke_page({self.auto.job_id}, bao=True)
+            self.app.set_status("Đang lấy follow / view của page (có thể mở trình duyệt lấy token)...")
+
     def _tick_ui(self) -> None:
         """Moi giay cap nhat dong ho dem nguoc, dong trang thai va nhat ky."""
         try:
@@ -2156,6 +2257,8 @@ class JobPanel(ctk.CTkFrame):
             if self._tally_i % 5 == 1:
                 self._tally_cache = self.auto.tally()
             self.tally_label.configure(text=getattr(self, "_tally_cache", ""))
+            if self._tally_i % 3 == 1:
+                self._ve_tk()
             if len(self.auto.history) != getattr(self, "_log_len", -1):
                 self._log_len = len(self.auto.history)
                 self._refresh_log()
@@ -2286,7 +2389,8 @@ class AutoUpTab(ctk.CTkFrame):
         self.acc_store = acc_store
         self.profiles = profiles
         # "page" = fanpage · "group" = nhom · "lich" = fanpage DAT LICH (gio chay + gio dang + mui gio).
-        self.kind = kind if kind in ("group", "lich") else "page"
+        # "page_tt" / "canhan" = dang THANG len fanpage / trang ca nhan (khong qua Business Suite).
+        self.kind = kind if kind in ("group", "lich") + autoup_module.KIND_TRUC_TIEP else "page"
         self.panel = None
         nen = getattr(self.manager, "platform", "fb")
         if nen in ("x", "yt"):
@@ -2294,7 +2398,8 @@ class AutoUpTab(ctk.CTkFrame):
             nhan_loai = (f"trang {ten_nen} đặt lịch" if self.kind == "lich"
                          else f"trang {ten_nen}")
         else:
-            nhan_loai = {"group": "nhóm", "lich": "trang đặt lịch"}.get(self.kind, "fanpage")
+            nhan_loai = {"group": "nhóm", "lich": "trang đặt lịch",
+                         "canhan": "trang cá nhân"}.get(self.kind, "fanpage")
 
         thanh = ctk.CTkFrame(self, fg_color="transparent")
         thanh.pack(fill="x", padx=PAD, pady=(PAD, 0))
@@ -2315,6 +2420,9 @@ class AutoUpTab(ctk.CTkFrame):
                       command=self.open_schedule_gen).pack(side="left", padx=6)
         ctk.CTkButton(thanh, text="📊 Thống kê", width=110, fg_color="#2f6f8f",
                       command=self.open_stats).pack(side="left")
+        if getattr(self.manager, "platform", "fb") == "fb" and self.kind in ("page", "lich")                 and getattr(app, "thong_ke_page", None) is not None:
+            ctk.CTkButton(thanh, text="📈 Thống kê view", width=130, fg_color="#2f7d4f",
+                          command=self.open_view_stats).pack(side="left", padx=(6, 0))
 
         ctk.CTkLabel(thanh, text="Chạy cùng lúc", font=dam).pack(side="left", padx=(20, 4))
         self.parallel_box = ctk.CTkOptionMenu(
@@ -2348,7 +2456,8 @@ class AutoUpTab(ctk.CTkFrame):
 
         self.list_frame = ctk.CTkScrollableFrame(
             than, width=220,
-            label_text={"group": "Nhóm", "lich": "Đặt lịch"}.get(self.kind, "Fanpage"))
+            label_text={"group": "Nhóm", "lich": "Đặt lịch",
+                        "canhan": "Trang cá nhân"}.get(self.kind, "Fanpage"))
         self.list_frame.pack(side="left", fill="y")
         # Keo chuot tu CHO TRONG = quet chon nhieu trang (keo trung mot dong thi la
         # di chuyen trang do vao nhom -- xem _keo_bat_dau).
@@ -2456,7 +2565,8 @@ class AutoUpTab(ctk.CTkFrame):
                            text_color=("gray10", "gray90"))
         chu.pack(side="left", fill="x", expand=True, padx=(18 if trong_nhom else 6, 4), pady=2)
         khung._nhan = chu
-        for w in (khung, chu):
+        ds_w = [khung, chu]
+        for w in ds_w:
             w.bind("<Button-1>", lambda e, j=job.job_id: self._keo_bat_dau(e, j))
             w.bind("<B1-Motion>", self._keo_di)
             w.bind("<ButtonRelease-1>", self._keo_tha)
@@ -2694,6 +2804,9 @@ class AutoUpTab(ctk.CTkFrame):
             m_nhom.add_command(label="✖ Bỏ khỏi nhóm",
                                command=lambda: self._dat_nhom_nhieu(""))
         menu.add_cascade(label="🗂 Chuyển vào nhóm" + duoi, menu=m_nhom)
+        if any(self._co_thong_ke(j) for j in (self.manager.get(i) for i in ds) if j is not None)                 and hasattr(self.app, "cap_nhat_thong_ke_page"):
+            menu.add_command(label="📈 Cập nhật follow / view ngay" + duoi,
+                             command=lambda d=list(ds): self.app.cap_nhat_thong_ke_page(set(d), bao=True))
 
         cac_tab = self.manager.cac_tab(self.kind)
         if len(cac_tab) > 1:
@@ -2798,7 +2911,14 @@ class AutoUpTab(ctk.CTkFrame):
         self.app.set_status(f"Đã bỏ nhóm '{ten}'.")
 
     def _nhan_loai(self) -> str:
-        return {"group": "nhóm", "lich": "trang đặt lịch"}.get(self.kind, "fanpage")
+        return {"group": "nhóm", "lich": "trang đặt lịch",
+                "canhan": "trang cá nhân"}.get(self.kind, "fanpage")
+
+    def _co_thong_ke(self, job) -> bool:
+        """Chi trang FANPAGE / DAT LICH cua Facebook co page_id moi co so follow / view."""
+        return (getattr(self.manager, "platform", "fb") == "fb" and self.kind in ("page", "lich")
+                and bool(str(getattr(job.config, "page_id", "") or "").strip())
+                and getattr(self.app, "thong_ke_page", None) is not None)
 
     @staticmethod
     def _label(job) -> str:
@@ -2894,6 +3014,12 @@ class AutoUpTab(ctk.CTkFrame):
         nhan = self._nhan_loai()
         StatsDialog(self.app, lambda: self.manager.by_kind(self.kind, self.tab_id),
                     tieu_de=f"Thống kê Auto đăng {nhan}")
+
+    def open_view_stats(self) -> None:
+        """Bang follow + view video cua cac page trong tab nay (hom nay / hom qua / tang giam)."""
+        from ui.view_stats_dialog import ViewStatsDialog
+        ViewStatsDialog(self.app, lambda: [j for j in self.manager.by_kind(self.kind, self.tab_id)
+                                           if self._co_thong_ke(j)])
 
     def add_job(self) -> None:
         """Them mot trang: hoi TEN va NHOM can them (co the tao nhom moi ngay tai do)."""
@@ -3196,15 +3322,15 @@ class PromptPickDialog(BaseDialog):
 
 
 #: Bieu tuong dau ten tab theo loai trang.
-ICON_LOAI = {"page": "🌐", "lich": "🕒", "group": "👥"}
+ICON_LOAI = {"page": "🌐", "lich": "🕒", "group": "👥", "page_tt": "📄", "canhan": "👤"}
 
 
 class ThemTabDialog(BaseDialog):
     """Hoi LOAI tab (Cong khai / Dat lich) + TEN tab. ``.show()`` tra (kind, ten) hoac None."""
 
     def __init__(self, parent, kinds=("page", "lich")):
-        super().__init__(parent, "Thêm tab", 460, 250)
-        self.minsize(400, 230)
+        super().__init__(parent, "Thêm tab", 640, 250)
+        self.minsize(600, 230)
         self._kinds = [k for k in kinds if k in NHAN_TAB_LOAI] or ["page"]
         ctk.CTkLabel(self, text="Tab mới tạo ra là TRỐNG — bấm “Thêm fanpage” trong tab đó để "
                                 "thêm trang, hoặc chuột phải một trang → Chuyển sang tab.",
@@ -3282,7 +3408,7 @@ class AutoUpTabs(ctk.CTkFrame):
     """
 
     def __init__(self, parent, app, *, manager=None, acc_store=None, profiles=None,
-                 kinds=("page", "lich"), nhom_an: str = ""):
+                 kinds=("page", "lich") + autoup_module.KIND_TRUC_TIEP, nhom_an: str = ""):
         super().__init__(parent, fg_color="transparent")
         self.app = app
         self.manager = manager or app.autoup
@@ -3292,25 +3418,34 @@ class AutoUpTabs(ctk.CTkFrame):
         self._khung: dict = {}          # ten hien thi -> {"kind","id","frame","tab"}
         self.tabview = None
 
+        # Nut Them/Doi ten/Xoa tab chuyen XUONG thanh cong cu cua tung tab con (nguoi dung
+        # 31/10: gop 2 hang nut thanh 1). Thanh nay chi con cong tac An trinh duyet + chu dan.
         thanh = ctk.CTkFrame(self, fg_color="transparent")
         thanh.pack(fill="x", padx=PAD, pady=(4, 0))
-        ctk.CTkButton(thanh, text="➕ Thêm tab", width=110, fg_color="#2f7d4f",
-                      command=self.them_tab).pack(side="left")
-        ctk.CTkButton(thanh, text="✏️ Đổi tên tab", width=120, fg_color="gray45",
-                      command=self.doi_ten_tab).pack(side="left", padx=6)
-        ctk.CTkButton(thanh, text="🗑 Xoá tab", width=100, fg_color="#a33",
-                      command=self.xoa_tab).pack(side="left")
-        # Cong tac AN TRINH DUYET cua tab nay (nguoi dung 14/10: canh nut Xoa tab).
         self.cong_tac_an = None
         if nhom_an:
             from .an_trinh_duyet import CongTacAn
             self.cong_tac_an = CongTacAn(thanh, app, nhom_an)
-            self.cong_tac_an.pack(side="left", padx=(12, 0))
+            self.cong_tac_an.pack(side="left")
         ctk.CTkLabel(thanh, text="· mỗi tab có danh sách trang riêng; hai tab mặc định "
                                  "không xoá được",
                      text_color="gray60").pack(side="left", padx=10)
         self._than = ctk.CTkFrame(self, fg_color="transparent")
         self._than.pack(fill="both", expand=True)
+        # Nut quan ly TAB (Them/Doi ten/Xoa tab) nam CHUNG hang voi thanh chon
+        # "Công khai | Đặt lịch", NGAY BEN PHAI thanh chon (nguoi dung 31/10). Thanh chon la
+        # segmented button cua CTkTabview -> dat chong (place) 3 nut SAT ngay ben phai no
+        # (vi tri lam o _ve() theo segmented button hien tai). La con cua AutoUpTabs (KHONG
+        # phai _than) nen _ve() dung lai tabview khong huy no -> command goi thang, khong can
+        # after(0). Chi hien o khung nhieu tab nay; tab X/YouTube dung AutoUpTab truc tiep.
+        dam = ctk.CTkFont(weight="bold")
+        self._thanh_tab = ctk.CTkFrame(self, fg_color="transparent")
+        ctk.CTkButton(self._thanh_tab, text="➕ Thêm tab", width=92, height=28, font=dam,
+                      fg_color="#2f7d4f", command=self.them_tab).pack(side="left", padx=(0, 5))
+        ctk.CTkButton(self._thanh_tab, text="✏️ Đổi tên tab", width=104, height=28,
+                      fg_color="gray45", command=self.doi_ten_tab).pack(side="left", padx=(0, 5))
+        ctk.CTkButton(self._thanh_tab, text="🗑 Xoá tab", width=90, height=28,
+                      fg_color="#a33", command=self.xoa_tab).pack(side="left")
         self._ve()
 
     # ---- dung lai thanh tab ------------------------------------------
@@ -3319,6 +3454,11 @@ class AutoUpTabs(ctk.CTkFrame):
         ra, da_co = [], set()
         for kind in self.kinds:
             for t in self.manager.cac_tab(kind):
+                # Tab mac dinh cua kieu dang THANG chi hien khi co trang (vd vua xoa tab rieng);
+                # binh thuong nguoi dung tu tao bang nut "Them tab".
+                if (kind in autoup_module.KIND_TRUC_TIEP and not t["id"]
+                        and not self.manager.by_kind(kind, t["id"])):
+                    continue
                 ten = f"{ICON_LOAI.get(kind, '')} {t['ten']}".strip()
                 goc, so = ten, 2
                 while ten in da_co:          # trung ten -> them so, thanh tab khong cho trung
@@ -3339,6 +3479,12 @@ class AutoUpTabs(ctk.CTkFrame):
             self._khung[ten] = {"kind": kind, "id": tab_id,
                                 "frame": self.tabview.add(ten), "tab": None}
         nhan_manh_tab_con(self.tabview)      # chu to + dam + vien cho de phan biet tab
+        # Dat 3 nut quan ly tab NGAY BEN PHAI thanh chon "Công khai | Đặt lịch" (segmented
+        # button vua tao lai); can giua theo chieu cao. lift() de noi tren tabview.
+        sb = getattr(self.tabview, "_segmented_button", None)
+        if getattr(self, "_thanh_tab", None) is not None and sb is not None:
+            self._thanh_tab.place(in_=sb, relx=1.0, rely=0.5, x=10, anchor="w")
+            self._thanh_tab.lift()
         if cu not in self._khung:
             cu = next(iter(self._khung), "")
         if cu:

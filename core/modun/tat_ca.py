@@ -28,6 +28,7 @@ from core.modun import kich_ban_x
 from core.modun import lay_cookie
 from core.modun import lay_thong_tin
 from core.modun import lay_token
+from core.modun import xoa_profile
 
 #: Cac module mo-dun theo thu tu menu (chinh cac import o tren).
 _MODULES = (
@@ -42,6 +43,7 @@ _MODULES = (
     lay_cookie,
     lay_thong_tin,
     lay_token,
+    xoa_profile,
 )
 
 #: Ten file mo-dun (dung cho cong kien_truc_modun kiem "du trong DANH_SACH").

@@ -126,7 +126,10 @@ def khoa_trang(cfg: dict, platform: str) -> Optional[tuple]:
         g = str(cfg.get("group_id") or "").strip()
         return ("group", g) if g else None
     p = str(cfg.get("page_id") or "").strip()
-    return ("page", p) if p else None
+    if kind == "canhan":                       # dang thang len trang ca nhan: theo acc
+        ids = [str(x) for x in (cfg.get("account_ids") or []) if str(x).strip()]
+        return ("canhan", tuple(sorted(ids))) if ids else None
+    return ("page_tt" if kind == "page_tt" else "page", p) if p else None
 
 
 def xuat_goi(dich: str, nen_tang: dict, *, co_profile: bool = True,
@@ -159,6 +162,20 @@ def xuat_goi(dich: str, nen_tang: dict, *, co_profile: bool = True,
             store = nt.store
             accs = list(store.accounts)
             if co_acc:
+                # Passkey tao trong trinh duyet nam o profile: keo ve acc truoc khi goi, de goi
+                # KHONG kem profile van mang duoc passkey sang may khac.
+                from . import passkey
+                doi = False
+                for a in accs:
+                    try:
+                        doi = passkey.dong_bo(nt.profiles, a)[1] or doi
+                    except Exception:  # noqa: BLE001
+                        pass
+                if doi:
+                    try:
+                        store.save()
+                    except Exception:  # noqa: BLE001
+                        pass
                 z.writestr(f"acc/{p}.json", json.dumps(
                     {"groups": list(store.group_names),
                      "accounts": [a.to_dict() for a in accs]},

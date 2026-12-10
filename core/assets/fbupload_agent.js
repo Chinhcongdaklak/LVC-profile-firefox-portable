@@ -339,6 +339,7 @@ if (typeof sendAsyncMessage === "function") {
     for (var i = 0; i < list.length; i++) {
       var el = list[i], box = null;
       if (!el.offsetParent) { continue; }
+      try { if (TT_HOP && !TT_HOP.contains(el)) { continue; } } catch (eT) {}
       try { box = el.getBoundingClientRect(); } catch (e) { continue; }
       if (box.width < 40 || box.height < 12) { continue; }
       if (khung) {
@@ -2899,7 +2900,7 @@ if (typeof sendAsyncMessage === "function") {
   function runGroup(win, doc, cmd) {
     // Acc CHUA la thanh vien -> trang nhom co nut "Tham gia nhom"/"Yeu cau tham gia" (trang thanh vien
     // KHONG co). Phai kiem TRUOC findComposerEntry: nut Tham gia mau xanh, rong -> de bi nham la o soan.
-    if (cmd._daThamGia !== true) {
+    if (cmd._daThamGia !== true && !cmd.dich) {
       var nut = timNutThamGia(win, doc);
       if (nut) {
         cmd._daThamGia = true;
@@ -2929,12 +2930,21 @@ if (typeof sendAsyncMessage === "function") {
         return;
       }
     }
+    if (cmd.dich) {
+      // Trang tai lai sau khi da bam Dang -> KHONG dang lan nua.
+      try {
+        if (cmd.ma && win.sessionStorage.getItem("lvc_tt") === String(cmd.ma)) {
+          report("publish-done", "đã bấm Đăng trước khi trang tải lại"); return;
+        }
+      } catch (eS) {}
+    }
     var o = findComposerEntry(win, doc);
     if (!o) {
       try { dumpPage(doc, true); } catch (eD) {} (function () {
         var dn2 = laTrangDangNhap(win, doc, win.location.href || "");
         if (dn2) { report("logged-out", dn2.slice(0, 160)); return; }
-        report("no-composer", "không thấy ô soạn bài trên trang nhóm");
+        report("no-composer", "không thấy ô soạn bài trên trang nhóm" + (cmd.dich ? " | " + win.location.href
+          + " | " + String(doc.body.innerText || "").replace(/\s+/g, " ").slice(0, 300) : ""));
       })();
       return;
     }
@@ -2955,7 +2965,8 @@ if (typeof sendAsyncMessage === "function") {
       // Tim o chon file tren CA TRANG chu khong chi trong hop thoai: React dat
       // cac o do o mot nhanh khac cua cay DOM, khong nam trong the hop thoai
       // (da do: hop thoai mo roi ma tim ben trong van khong thay o nao).
-      var input = hop ? groupFileInput(doc, cmd.kind) : null;
+      var input = hop ? ((cmd.dich && groupFileInput(hop, cmd.kind)) || groupFileInput(doc, cmd.kind)) : null;
+      if (cmd.dich && giay < 4) { input = null; }
       if (input) {
         win.clearInterval(doiHop);
         // Nhieu media (anh + video gop 1 bai): cmd.medias = [{path,mime}]. Dinh het
@@ -3043,7 +3054,310 @@ if (typeof sendAsyncMessage === "function") {
     })();
   }
 
+  /* ------------------------------------------- dang THANG (trang ca nhan / fanpage) */
+
+  /** Moi thu bam duoc trong cac HOP THOAI / MENU dang hien (chi de soi giao dien). */
+  function ttDump(win, doc) {
+    var ra = [];
+    var ds = doc.querySelectorAll('[role="dialog"], [role="menu"], [role="listbox"]');
+    for (var d = 0; d < ds.length; d++) {
+      var r0 = ds[d].getBoundingClientRect();
+      if (r0.width < 10 || r0.height < 10) { continue; }
+      ra.push("## " + ds[d].getAttribute("role") + " [" + (ds[d].getAttribute("aria-label") || "").slice(0, 40)
+              + "] @" + [r0.left, r0.top, r0.width, r0.height].map(Math.round).join(","));
+      var els = ds[d].querySelectorAll('[role="button"],[role="radio"],[role="checkbox"],[role="switch"],'
+        + '[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="option"],button,input,'
+        + '[contenteditable="true"],h2');
+      for (var i = 0; i < els.length; i++) {
+        var e = els[i], r = e.getBoundingClientRect();
+        if (r.width < 4 && e.tagName !== "INPUT") { continue; }
+        ra.push((e.getAttribute("role") || e.tagName.toLowerCase() + ":" + (e.getAttribute("type") || ""))
+          + " | " + (e.getAttribute("aria-label") || "").slice(0, 90) + " | " + textOf(e).slice(0, 60)
+          + " | " + [r.left, r.top, r.width, r.height].map(Math.round).join(",")
+          + (e.getAttribute("aria-disabled") === "true" ? " KHOA" : "")
+          + (e.getAttribute("aria-checked") ? " checked=" + e.getAttribute("aria-checked") : "")
+          + (e.tagName === "INPUT" && e.checked ? " CHECKED" : ""));
+      }
+    }
+    return ra.join(String.fromCharCode(10));
+  }
+
+  //: Dang dien mo ta cho luong dang THANG -> chi nhan o soan nam TRONG hop nay (trang co hop bong).
+  var TT_HOP = null;
+
+  function ttHien(el) {
+    try { var r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2; }
+    catch (e) { return false; }
+  }
+  function ttNhan(el) { return ((el.getAttribute("aria-label") || "") + " " + textOf(el)).trim(); }
+
+  /** Hop soan bai THAT. Gan file xong Facebook dung THEM mot hop "Create post" (hop cu thanh hop
+   *  bong, rong, o duoi) -> hop that la hop CO MEDIA; bai chi chu thi hop co o soan. */
+  function ttHop(doc, cmd) {
+    var ds = doc.querySelectorAll('[role="dialog"]'), chon = null;
+    for (var i = 0; i < ds.length; i++) {
+      if (!ttHien(ds[i]) || !ds[i].querySelector('[contenteditable="true"]')) { continue; }
+      if (cmd.kind === "text"
+          || ds[i].querySelector('video, img[src^="blob:"], img[src^="data:image/jp"]')) { chon = ds[i]; }
+    }
+    return chon;
+  }
+
+  var TT_NUT = /^(next|tiếp|tiếp tục|continue|post|đăng|share|chia sẻ|publish|share now|post now|đăng ngay|chia sẻ ngay)$/i;
+
+  /** Cac nut Next / Dang bam duoc THAT (giua nut khong bi gi che) trong moi hop thoai. */
+  function ttNutXanh(win, doc) {
+    var ra = [], els = doc.querySelectorAll('[role="dialog"] [role="button"], [role="dialog"] button');
+    for (var i = 0; i < els.length; i++) {
+      var e = els[i];
+      if (!ttHien(e) || e.getAttribute("aria-disabled") === "true") { continue; }
+      // KHONG loc theo mau: nen xanh nam o LOP CON, chinh role=button thi trong suot.
+      if (!TT_NUT.test(textOf(e) || e.getAttribute("aria-label") || "")) { continue; }
+      try { e.scrollIntoView({ block: "nearest" }); } catch (e1) {}
+      var r = e.getBoundingClientRect();
+      if (r.width < 90) { continue; }
+      var tren = doc.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (!tren || !e.contains(tren)) { continue; }
+      ra.push({ el: e, top: r.top, chu: textOf(e) });
+    }
+    ra.sort(function (a, b) { return b.top - a.top; });
+    return ra;
+  }
+
+  /** Cho ``tim()`` ra thu gi do (moi 500ms), het gio -> xong(null). */
+  function ttCho(win, giay, tim, xong) {
+    var n = 0, t = win.setInterval(function () {
+      var x = null; n += 1;
+      try { x = tim(); } catch (e) {}
+      if (x || n >= giay * 2) { win.clearInterval(t); xong(x || null); }
+    }, 500);
+  }
+  function ttNut(goc, re, sel) {
+    var els = goc ? goc.querySelectorAll(sel || '[role="button"], button') : [];
+    for (var i = 0; i < els.length; i++) {
+      if (ttHien(els[i]) && (re.test(els[i].getAttribute("aria-label") || "") || re.test(textOf(els[i])))) {
+        return els[i];
+      }
+    }
+    return null;
+  }
+
+  var TT_RIENG_TU = /^(post audience|đối tượng của bài viết|đối tượng bài viết|edit privacy|edit audience|chỉnh sửa quyền riêng tư|chỉnh sửa đối tượng)/i;
+  var TT_CONG_KHAI = /^\s*(?:post audience|đối tượng của bài viết|đối tượng bài viết)?\s*(public|công khai)/i;
+  var TT_XONG = /^(done|xong|save|lưu)$/i;
+  var TT_AI = /(ai label|nhãn ai)/i;
+
+  /** Doi doi tuong sang CONG KHAI + tich "dat lam mac dinh" (nguoi dung 10/12). */
+  function ttCongKhai(win, doc, cmd, xong) {
+    var nut = ttNut(ttHop(doc, cmd), TT_RIENG_TU);
+    if (!nut) { report("tt-congkhai", "không có nút chọn đối tượng"); xong(cmd.dich !== "canhan"); return; }
+    if (TT_CONG_KHAI.test(textOf(nut))) { report("tt-congkhai", "đã Công khai sẵn"); xong(true); return; }
+    var cu = textOf(nut);
+    clickIt(win, nut);
+    function dong() {
+      // Dong chua radio ma chu bat dau bang "Public / Công khai".
+      var rs = doc.querySelectorAll('[role="dialog"] input[type="radio"]');
+      for (var i = 0; i < rs.length; i++) {
+        for (var p = rs[i].parentElement, n = 0; p && n < 10; p = p.parentElement, n++) {
+          var t = textOf(p);
+          if (!t || !ttHien(rs[i])) { continue; }
+          if (TT_CONG_KHAI.test(t) && p.querySelectorAll('input[type="radio"]').length === 1) { return rs[i]; }
+          break;
+        }
+      }
+      return null;
+    }
+    ttCho(win, 10, dong, function (rd) {
+      if (!rd) { xong(false, "không thấy mục Công khai"); return; }
+      report("tt-ds", "radio Công khai thấy, checked=" + rd.checked);
+      if (!rd.checked) { clickIt(win, rd); }
+      win.setTimeout(function () {
+        var h = rd.closest('[role="dialog"]') || ttHop(doc, cmd), cb = h && h.querySelector('input[type="checkbox"]');
+        var macDinh = false;
+        if (cb) {
+          if (!cb.checked && cb.getAttribute("aria-disabled") !== "true") { clickIt(win, cb); }
+          macDinh = true;
+        }
+        win.setTimeout(function () {
+          var d = ttNut(h, TT_XONG) || ttNut(ttHop(doc, cmd), TT_XONG);
+          if (!d) { xong(false, "không thấy nút Xong"); return; }
+          if (cb) { macDinh = !!cb.checked; }
+          clickIt(win, d);
+          ttCho(win, 10, function () {
+            var n2 = ttNut(ttHop(doc, cmd), TT_RIENG_TU);
+            return n2 && TT_CONG_KHAI.test(textOf(n2));
+          }, function (ok) {
+            report("tt-congkhai", ok ? cu + " → Công khai" + (macDinh ? " (đặt làm mặc định)" : " (KHÔNG đặt được mặc định)")
+                                     : "bấm rồi mà vẫn chưa Công khai");
+            xong(!!ok, "chọn Công khai nhưng không ăn");
+          });
+        }, 1200);
+      }, 1500);
+    });
+  }
+
+  /** Bat "Gắn nhãn AI". Giao dien KHONG co nut nay -> bao roi di tiep. */
+  function ttNhanAi(win, doc, cmd, xong) {
+    if (!cmd.nhanAi) { xong(true); return; }
+    var nut = ttNut(ttHop(doc, cmd), TT_AI);
+    var sw0 = nut ? null : ttNut(ttHop(doc, cmd), TT_AI, '[role="switch"]');
+    if (sw0) {
+      var batAi = function () {
+        var d = [sw0].concat(Array.prototype.slice.call(sw0.querySelectorAll('[role="switch"], input[type="checkbox"]')));
+        return d.some(function (e) { return e.getAttribute("aria-checked") === "true" || e.checked; });
+      };
+      if (batAi()) { report("tt-ai", "nhãn AI đã bật sẵn"); xong(true); return; }
+      clickIt(win, sw0);
+      ttCho(win, 5, function () {
+        var k = ttNut(doc, /^(got it|đã hiểu|ok)$/i, '[role="dialog"] [role="button"]');
+        if (k) { clickIt(win, k); }
+        return batAi();
+      }, function (b) {
+        if (b) { report("tt-ai", "đã bật nhãn AI (công tắc trong composer)"); xong(true); return; }
+        var con = sw0.querySelector('[role="switch"], input[type="checkbox"]');
+        if (con) { clickIt(win, con); }
+        ttCho(win, 5, batAi, function (b2) {
+          report("tt-ai", b2 ? "đã bật nhãn AI (công tắc con)" : "bấm công tắc nhãn AI không ăn");
+          xong(!!b2, "công tắc nhãn AI không bật");
+        });
+      });
+      return;
+    }
+    if (!nut) { report("tt-ai", "composer này không có nút nhãn AI — bỏ qua"); xong(true); return; }
+    if (/ai label on|đang bật|nhãn ai: bật/i.test(ttNhan(nut))) { report("tt-ai", "nhãn AI đã bật sẵn"); xong(true); return; }
+    clickIt(win, nut);
+    function cong() { return ttNut(doc, TT_AI, '[role="dialog"] [role="switch"], [role="dialog"] input[type="checkbox"]'); }
+    ttCho(win, 10, cong, function (sw) {
+      if (!sw) { xong(false, "không thấy công tắc nhãn AI"); return; }
+      if (sw.getAttribute("aria-checked") !== "true" && !sw.checked) { clickIt(win, sw); }
+      win.setTimeout(function () {
+        var s2 = cong(), bat = !!s2 && (s2.getAttribute("aria-checked") === "true" || s2.checked);
+        var ok = ttNut(doc, /^(got it|đã hiểu|ok|done|xong)$/i, '[role="dialog"] [role="button"]');
+        if (!bat || !ok) { xong(false, "công tắc nhãn AI bật=" + bat + " nút xong=" + !!ok); return; }
+        clickIt(win, ok);
+        ttCho(win, 8, function () { return !cong(); }, function (dong2) {
+          win.setTimeout(function () {
+            var n3 = ttNut(ttHop(doc, cmd), TT_AI);
+            report("tt-ai", "đã bật nhãn AI (" + (n3 ? textOf(n3) : "?") + ")");
+            xong(true);
+          }, 1000);
+        });
+      }, 1500);
+    });
+  }
+
+  /** Bam Next/Tiep den khi gap nut Dang, bam Dang, cho hop soan dong. */
+  function ttBamDang(win, doc, cmd) {
+    var giay = 0, nghi = 0, daDang = 0, mat = 0, bao = "";
+    var t = win.setInterval(function () {
+      try {
+        giay += 1;
+        var spam = canhBaoSpam(doc);
+        if (spam) { win.clearInterval(t); report("spam-limit", spam); return; }
+        if (daDang) {
+          mat = ttHop(doc, cmd) ? 0 : mat + 1;
+          if (mat >= 3) {
+            win.clearInterval(t);
+            // Cho them de Facebook gui not bai truoc khi tool dong trinh duyet.
+            win.setTimeout(function () {
+              report("publish-done", "hộp soạn bài đóng sau " + (giay - daDang) + " giây");
+            }, 12000);
+            return;
+          }
+          if (giay - daDang > Math.max(60, cmd.doneTimeout || 600)) {
+            win.clearInterval(t); report("publish-timeout", "hộp soạn chưa đóng" + String.fromCharCode(10) + ttDump(win, doc));
+          }
+          return;
+        }
+        if (giay < nghi) { return; }
+        var ds = ttNutXanh(win, doc);
+        if (ds.length) {
+          var n = ds[0];
+          if (/^(next|tiếp|tiếp tục|continue)$/i.test(n.chu)) {
+            report("tt-tiep", "bấm '" + n.chu + "'"); clickIt(win, n.el); nghi = giay + 4; return;
+          }
+          if (/^(post|đăng|share|chia sẻ|publish|share now|post now|đăng ngay|chia sẻ ngay)$/i.test(n.chu)) {
+            try { win.sessionStorage.setItem("lvc_tt", String(cmd.ma || "")); } catch (eS) {}
+            clickIt(win, n.el); daDang = giay; report("published", n.chu); return;
+          }
+        }
+        var moi = ds.map(function (x) { return x.chu; }).join(", ");
+        if (moi !== bao || giay % 30 === 0) { bao = moi; report("waiting-publish", moi || "chưa có nút xanh bấm được"); }
+        if (giay >= Math.max(60, cmd.publishWait || 300)) {
+          win.clearInterval(t);
+          report("no-publish-button", "nút xanh: " + (moi || "không có") + String.fromCharCode(10) + ttDump(win, doc));
+        }
+      } catch (e) { win.clearInterval(t); report(daDang ? "publish-timeout" : "error", String(e)); }
+    }, 1000);
+  }
+
+  function ttChay(win, doc, cmd) {
+    function hong(tt, vi) { report(tt, (vi || "") + String.fromCharCode(10) + ttDump(win, doc)); }
+    var dem = 0, ganLai = false;
+    ttCho(win, 180, function () {
+      var h = ttHop(doc, cmd);
+      dem += 1;
+      if (!h && !ganLai && dem === 30 && cmd.kind !== "text" && cmd.path && !(cmd.medias && cmd.medias.length)) {
+        ganLai = true;
+        var hop = openDialog(doc), inp = hop && groupFileInput(hop, cmd.kind);
+        if (inp) { report("gan-lai", "15 giây chưa thấy media — gắn file lại"); attachFile(win, inp, cmd.path, function () {}, cmd.mime); }
+      }
+      if (!h) { return null; }
+      var v = h.querySelector("video");
+      return (!v || cmd.kind !== "video" || v.readyState >= 2) ? h : null;
+    }, function (h) {
+      if (!h) { hong("video-slow", "chờ 180 giây hộp soạn chưa hiện video"); return; }
+      report("video-ready", "hộp soạn đã có media");
+      win.setTimeout(function () {
+        ttCongKhai(win, doc, cmd, function (ok1, vi1) {
+          if (!ok1) { hong("audience-failed", vi1); return; }
+          win.setTimeout(function () {
+            ttNhanAi(win, doc, cmd, function (ok2, vi2) {
+              if (!ok2) { hong("ai-label-failed", vi2); return; }
+              win.setTimeout(function () {
+                function xong(ok3, vi3) {
+                  TT_HOP = null;
+                  if (!ok3) { hong("caption-failed", vi3); return; }
+                  report("caption-filled", vi3 || "");
+                  if (cmd.publish) { win.setTimeout(function () { ttBamDang(win, doc, cmd); }, 2500); }
+                }
+                if (!cmd.caption) { xong(true, "(không có mô tả)"); return; }
+                TT_HOP = ttHop(doc, cmd);
+                try { TT_HOP.querySelector('[contenteditable="true"]').scrollIntoView({ block: "center" }); } catch (eC) {}
+                fillCaption(win, doc, cmd.caption, xong, TT_HOP);
+              }, 1500);
+            });
+          }, 1500);
+        });
+      }, 3000);
+    });
+  }
+
+  /** Soi: lan luot bam tung muc (regex theo aria-label / chu) trong hop thoai roi do cau truc. */
+  function ttSoi(win, doc, cmd) {
+    var i = -1;
+    (function buoc() {
+      report("soi-" + (i < 0 ? "dau" : i + ":" + cmd.soi[i]), win.innerWidth + "x" + win.innerHeight
+             + String.fromCharCode(10) + ttDump(win, doc));
+      i += 1;
+      if (i >= cmd.soi.length) { win.setTimeout(function () { report("soi-xong", ""); }, 3000); return; }
+      var re = new RegExp(cmd.soi[i], "i");
+      var els = Array.prototype.slice.call(doc.querySelectorAll('[role="dialog"] *,[role="menu"] *'));
+      var trung = els.filter(function (e) {
+        if (!/^(button|radio|checkbox|switch|menuitem|menuitemradio|menuitemcheckbox|option)$/.test(
+              e.getAttribute("role") || "") && e.tagName !== "BUTTON" && e.tagName !== "INPUT") { return false; }
+        return re.test(e.getAttribute("aria-label") || "") || re.test(textOf(e));
+      });
+      var el = trung[trung.length - 1];
+      if (el) { try { el.scrollIntoView({ block: "center" }); } catch (e1) {} clickIt(win, el); }
+      win.setTimeout(buoc, 5000);
+    })();
+  }
+
   function afterGroupAttach(win, doc, cmd) {
+    if (cmd.dich && !cmd.soi) { ttChay(win, doc, cmd); return; }
+    if (cmd.soi) { waitVideoReady(win, doc, cmd, function () {
+      win.setTimeout(function () { ttSoi(win, doc, cmd); }, 3000); }); return; }
     // Thu tu BAT BUOC: gan video -> CHO VIDEO NAP XONG -> moi dien tieu de ->
     // roi bam Dang. Dien tieu de trong luc video con dang nap thi hop soan bai
     // ve lai, chu vua go bi mat.
@@ -3419,7 +3733,11 @@ if (typeof sendAsyncMessage === "function") {
     var lenh_moi_noi = ((cmd.action === "langscan" || cmd.action === "readmain"
                           || cmd.action === "setlang")
                         && href.indexOf("facebook.com") !== -1);
-    if (!lenh_moi_noi
+    // Dang THANG len trang ca nhan / trang fanpage (cmd.dich): chay tren www.facebook.com.
+    var truc_tiep = (cmd.action === "group" && cmd.dich
+                     && /^https:\/\/(www|web)\.facebook\.com\//.test(href)
+                     && href.indexOf("facebook.com/groups/") === -1);
+    if (!lenh_moi_noi && !truc_tiep
         && href.indexOf("business.facebook.com") === -1
         && href.indexOf("facebook.com/groups/") === -1) { return; }
 

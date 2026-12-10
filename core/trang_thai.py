@@ -16,6 +16,7 @@ Mô-đun này (THUẦN, không đụng giao diện) ghi việc GẦN NHẤT vào
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Optional
 
@@ -57,20 +58,82 @@ STATUS_CU = {
 }
 
 
+# --- phan mau nen dong bang acc theo SUC KHOE -------------------------------
+#: Nhom mau: "live" (xanh la) · "do" (do) · "vang" (vang nhat) · "" (trang = chua ro).
+_MA_DO = {CHECKPOINT, DIE}                         # checkpoint / die / vo hieu hoa
+_MA_VANG = {DANG_XUAT, COOKIE_CHET, LOI_PROXY, LOI_VPN, LOI}  # loi chua dang nhap duoc
+_MA_LIVE = {LIVE, HAN_CHE}                         # acc song (ke ca han che dang bai)
+
+
+def phan_mau(account) -> str:
+    """Nhom mau nen cho dong bang acc theo trang thai GAN NHAT cua acc.
+
+    Tra ve: "live" (xanh), "do" (do), "vang" (vang nhat), "" (trang = acc moi / chua ro).
+
+    Uu tien ban ghi gan nhat (extra["tt"]). Khong co ma ro rang thi quay ve
+    ``account.status`` (Live/Checkpoint/Die) roi den ``cookie_ok`` (da dang nhap
+    cookie -> coi nhu live). Acc moi them (status "Chua ro", chua co ban ghi) -> trang.
+    """
+    ban = doc(account)
+    ma = ban.get("ma", "")
+    if ma in _MA_DO:
+        return "do"
+    if ma in _MA_VANG:
+        return "vang"
+    if ma in _MA_LIVE:
+        return "live"
+    # Khong co ma (hoac ma la) -> suy tu status cu / cookie.
+    status = str(getattr(account, "status", "") or "")
+    if status in ("Checkpoint", "Die"):
+        return "do"
+    if status == "Live":
+        return "live"
+    if getattr(account, "cookie_ok", False):
+        return "live"
+    return ""
+
+
+#: URL checkpoint cua Facebook: /checkpoint/<so dai>/ -> loai checkpoint = 3 SO CUOI cua so do
+#: (nguoi dung goi theo cach nay: /checkpoint/1501092823525282/ = "checkpoint 282",
+#: /checkpoint/828281030927956 = "checkpoint 956").
+_CP_URL = re.compile(r"checkpoint/(\d{3,})")
+
+
+def ma_checkpoint(*chuoi) -> str:
+    """Loai checkpoint ("282", "956"...) doc tu URL /checkpoint/<so> trong cac chuoi. Rong neu khong co."""
+    for c in chuoi:
+        m = _CP_URL.search(str(c or ""))
+        if m:
+            return m.group(1)[-3:]
+    return ""
+
+
+def _nhan_ban(ban: dict) -> str:
+    ra = nhan(ban.get("ma", ""))
+    if ban.get("ma") == CHECKPOINT and ban.get("cp"):
+        ra += f" {ban['cp']}"
+    return ra
+
+
 def _now(now: Optional[datetime] = None) -> datetime:
     return now or datetime.now()
 
 
 def ghi(account, ma: str, chu: str = "", nguon: str = "",
-        now: Optional[datetime] = None) -> dict:
+        now: Optional[datetime] = None, url: str = "") -> dict:
     """Ghi việc GẦN NHẤT của acc. Trả bản ghi vừa ghi.
 
     ``ma``   một trong các hằng ở trên (mã lạ vẫn ghi, hiện ra bằng chính mã đó);
     ``chu``  chi tiết đọc được của người (câu nền tảng báo, lý do proxy chết...);
     ``nguon`` việc nào ghi: "check tường", "đăng bài", "check proxy", "đăng nhập"...
+    ``url``  URL trang lúc đó (nếu có) — checkpoint thì đọc ra loại "282"/"956" từ đây hoặc từ ``chu``.
     """
     ban = {"ma": str(ma or ""), "chu": str(chu or "")[:200],
            "nguon": str(nguon or ""), "luc": _now(now).strftime(DINH_DANG)}
+    if ban["ma"] == CHECKPOINT:
+        cp = ma_checkpoint(url, chu)
+        if cp:
+            ban["cp"] = cp
     try:
         account.extra[KHOA] = ban
     except Exception:  # noqa: BLE001  (acc giả trong thước có thể không có extra)
@@ -119,7 +182,7 @@ def hien(account, now: Optional[datetime] = None, kem_gio: bool = True) -> str:
     ban = doc(account)
     if not ban.get("ma"):
         return ""
-    ra = nhan(ban["ma"])
+    ra = _nhan_ban(ban)
     if kem_gio:
         gio = khi_nao(ban.get("luc", ""), now)
         if gio:
@@ -132,7 +195,7 @@ def chi_tiet(account, now: Optional[datetime] = None) -> str:
     ban = doc(account)
     if not ban.get("ma"):
         return ""
-    phan = [nhan(ban["ma"])]
+    phan = [_nhan_ban(ban)]
     if ban.get("nguon"):
         phan.append(f"({ban['nguon']})")
     if ban.get("chu"):

@@ -22,6 +22,8 @@ from typing import Optional
 
 import requests
 
+from . import proxy_acc
+
 TIMEOUT = 25
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:154.0) "
       "Gecko/20100101 Firefox/154.0")
@@ -107,7 +109,8 @@ def detect_name(page_id: str, cookie: str) -> tuple[Optional[str], str]:
 
     try:
         answer = requests.get(PAGE_URL.format(page_id=ma), cookies=jar,
-                              headers=HEADERS, timeout=TIMEOUT)
+                              headers=HEADERS, timeout=TIMEOUT,
+                              proxies=proxy_acc.theo_cookie(cookie))
     except requests.RequestException as exc:
         return None, f"Không gọi được Facebook: {exc}"
     if answer.status_code >= 400:
@@ -170,7 +173,8 @@ def list_managed_pages(cookie: str) -> tuple[list, str]:
     if "c_user" not in jar:
         return [], "Acc chưa có cookie đăng nhập."
     try:
-        answer = requests.get(BUSINESS_HOME, cookies=jar, headers=HEADERS, timeout=TIMEOUT)
+        answer = requests.get(BUSINESS_HOME, cookies=jar, headers=HEADERS, timeout=TIMEOUT,
+                              proxies=proxy_acc.theo_cookie(cookie))
     except requests.RequestException as exc:
         return [], f"Không gọi được Facebook: {exc}"
     if answer.status_code >= 400:
@@ -295,7 +299,8 @@ def detect_group_name(group_id: str, cookie: str) -> tuple:
         return None, "Acc chưa có cookie đăng nhập."
     try:
         answer = requests.get(GROUP_URL.format(group_id=ma), cookies=jar,
-                              headers=HEADERS, timeout=TIMEOUT)
+                              headers=HEADERS, timeout=TIMEOUT,
+                              proxies=proxy_acc.theo_cookie(cookie))
     except requests.RequestException as exc:
         return None, f"Không gọi được Facebook: {exc}"
     if answer.status_code >= 400:

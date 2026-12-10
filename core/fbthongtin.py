@@ -30,11 +30,24 @@ from . import cookies as cookie_module
 #: nên acc nhập sẵn tên/ngày sinh là hiện ra luôn, không phải lấy lại.
 KHOA_TEN = "fb_name"
 KHOA_NGAY_SINH = "dob"
+#: Khoa gioi tinh trong ``account.extra`` (trung cot nhap hang loat ``x:gender``).
+KHOA_GIOI_TINH = "gender"
+
+#: Gia tri gioi tinh CHUAN luu trong acc (hien o cot "Gioi tinh").
+GT_NAM = "Nam"
+GT_NU = "Nữ"
+GT_KHAC = "Khác"
+#: Thu tu + nhan cho menu chuot phai "Gioi tinh (cot)".
+GIOI_TINH_CHON = (GT_NAM, GT_NU, GT_KHAC)
 
 #: Lấy tên: ``/me`` tự chuyển hướng về trang cá nhân, URL cuối mang tên.
 ME_URL = "https://www.facebook.com/me"
 #: Lấy ngày sinh: trang này mở bằng TRÌNH DUYỆT mới thấy (xem docstring đầu tệp).
 NGAY_SINH_URL = "https://accountscenter.facebook.com/personal_info/birthday"
+#: Trang "Giới thiệu > Chi tiết về bạn" của chính acc: MỘT trang hiện cả NGÀY SINH lẫn GIỚI TÍNH
+#: (đã đo thật 27/11: "Sinh nhật / 26 tháng 2 / … / 1996 / Năm sinh / … / Giới tính / Nam").
+#: Trung tâm tài khoản chỉ có ngày sinh -> giờ là đường LUI khi trang này không hiện ngày sinh.
+CA_NHAN_URL = "https://www.facebook.com/me/directory_personal_details"
 
 _UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
        "Chrome/129.0.0.0 Safari/537.36")
@@ -65,6 +78,9 @@ _THANG_EN = {
 
 #: Nhãn mở đầu dòng ngày sinh trên trang Trung tâm tài khoản.
 _NHAN_NGAY_SINH = ("ngày sinh", "ngay sinh", "sinh nhật", "date of birth", "birthday", "birth date")
+
+#: Nhãn mở đầu dòng giới tính (vi/en). Dùng để DÒ giới tính nếu trang có hiện (best-effort).
+_NHAN_GIOI_TINH = ("giới tính", "gioi tinh", "gender", "sex")
 
 
 def _bo_dau(text: str) -> str:
@@ -158,21 +174,13 @@ def lay_ten(cookie_text: str, *, get: Optional[Callable] = None, proxy=None) -> 
 
 
 def _proxies(proxy) -> Optional[dict]:
-    """Proxy -> tham số ``proxies`` của ``requests``. Thuần (trừ việc đọc thuộc tính proxy).
+    """Proxy -> tham số ``proxies`` của ``requests`` (một nguồn: ``core.proxy_acc``, có cả SOCKS).
 
-    PHẢI mã hoá tên/mật khẩu: mật khẩu thật của người dùng có ``#`` nên ghép thẳng vào URL là
-    ``requests`` ném "Failed to parse" và acc nào có proxy cũng trượt (đã đo thật 07/10).
+    Tên/mật khẩu được mã hoá: mật khẩu thật của người dùng có ``#`` nên ghép thẳng vào URL là
+    ``requests`` ném "Failed to parse" (đã đo thật 07/10).
     """
-    if proxy is None or not getattr(proxy, "enabled", False):
-        return None
-    if getattr(proxy, "is_socks", False):
-        return None
-    auth = ""
-    if getattr(proxy, "needs_auth", False):
-        auth = (f"{quote(str(proxy.username or ''), safe='')}:"
-                f"{quote(str(proxy.password or ''), safe='')}@")
-    u = f"http://{auth}{proxy.host}:{proxy.port}"
-    return {"http": u, "https": u}
+    from . import proxy_acc
+    return proxy_acc.proxies(proxy)
 
 
 def _get_that(url: str, cookie_text: str, proxy=None):
@@ -180,7 +188,9 @@ def _get_that(url: str, cookie_text: str, proxy=None):
     import requests
     headers = dict(HEADERS)
     headers["Cookie"] = header_cookie(cookie_text)
-    proxies = _proxies(proxy)
+    # BẮT BUỘC qua proxy của acc: người gọi không truyền proxy thì tự tìm theo c_user trong cookie.
+    from . import proxy_acc
+    proxies = proxy_acc.chon(proxy, cookie_text)
     r = requests.get(url, headers=headers, timeout=20, allow_redirects=True, proxies=proxies)
     return r.url, r.text, r.status_code
 
@@ -278,6 +288,92 @@ def ngay_sinh_tu_text(text: str) -> str:
     return ""
 
 
+_NHAN_NAM_SINH = ("nam sinh", "birth year", "year of birth")
+
+
+def _ngay_thang(dong: str):
+    """``26 tháng 2`` / ``February 26`` / ``26 February`` -> ``(26, 2)``; không phải thì ``None``."""
+    s = re.sub(r"\s+", " ", str(dong or "")).strip()
+    m = re.fullmatch(r"(\d{1,2})\s*th[áa]ng\s*(\d{1,2})", s, re.I)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    m = re.fullmatch(r"([A-Za-z]{3,9})\.?\s+(\d{1,2})", s)
+    if m and m.group(1).lower() in _THANG_EN:
+        return int(m.group(2)), _THANG_EN[m.group(1).lower()]
+    m = re.fullmatch(r"(\d{1,2})\s+([A-Za-z]{3,9})\.?", s)
+    if m and m.group(2).lower() in _THANG_EN:
+        return int(m.group(1)), _THANG_EN[m.group(2).lower()]
+    return None
+
+
+def ngay_sinh_tu_ho_so(text: str) -> str:
+    """Đọc NGÀY SINH từ trang "Chi tiết về bạn" của hồ sơ. Thuần.
+
+    Trang thật (đo 27/11) tách ĐÔI: ``26 tháng 2`` rồi nhãn ``Ngày sinh``, và ``1996`` rồi nhãn
+    ``Năm sinh`` (giá trị đứng TRƯỚC nhãn). Thiếu một trong hai (acc ẩn năm sinh) -> rỗng, để
+    người gọi lui về Trung tâm tài khoản. Ngày ghi đủ trên một dòng thì nhận luôn.
+    """
+    dong = [d.strip() for d in str(text or "").splitlines() if d.strip()]
+    nt = None
+    nam = 0
+    for i, d in enumerate(dong):
+        kh = _bo_dau(d)
+        truoc = dong[max(0, i - 3):i]
+        if nam == 0 and any(n in kh for n in _NHAN_NAM_SINH):
+            for c in reversed(truoc):
+                if re.fullmatch(r"(19|20)\d{2}", c):
+                    nam = int(c)
+                    break
+        elif any(_bo_dau(n) in kh for n in _NHAN_NGAY_SINH):
+            for c in [d] + list(reversed(truoc)) + dong[i + 1:i + 3]:
+                du = doc_mot_ngay(c)
+                if du:
+                    return du
+                if nt is None and _ngay_thang(c):
+                    nt = _ngay_thang(c)
+    if nt and nam:
+        return chuan_ngay(nt[0], nt[1], nam)
+    return ""
+
+
+def chuan_gioi_tinh(text: str) -> str:
+    """Chuẩn hoá một chữ bất kỳ về ``Nam`` / ``Nữ`` / ``Khác`` (rỗng nếu không nhận ra). Thuần.
+
+    Nhận cả tiếng Việt (nam/nữ), tiếng Anh (male/female) và vài biến thể thường gặp.
+    """
+    kh = _bo_dau(text).strip()
+    if not kh:
+        return ""
+    # Nữ / female phải xét TRƯỚC: chữ "female" chứa "male" nên so "male" trước là nhầm.
+    if kh in ("nu", "nu gioi", "female", "woman", "f") or kh.startswith(("nu ", "female")):
+        return GT_NU
+    if kh in ("nam", "nam gioi", "male", "man", "m") or kh.startswith(("nam ", "male")):
+        return GT_NAM
+    if kh in ("khac", "other", "custom", "tuy chinh", "non-binary", "nonbinary"):
+        return GT_KHAC
+    return ""
+
+
+def gioi_tinh_tu_text(text: str) -> str:
+    """Đọc GIỚI TÍNH từ innerText (best-effort): tìm nhãn "Giới tính"/"Gender" rồi lấy dòng kế.
+
+    Trang Trung tâm tài khoản / Hồ sơ đôi khi hiện giới tính; không hiện thì trả rỗng (người
+    dùng tự đặt tay). KHÔNG quét bừa chữ "nam/nữ" trên cả trang — phải đi theo nhãn.
+    """
+    dong = [d.strip() for d in str(text or "").splitlines()]
+    for i, d in enumerate(dong):
+        kh = _bo_dau(d)
+        if not any(_bo_dau(n) in kh for n in _NHAN_GIOI_TINH):
+            continue
+        # Giới tính có thể nằm ngay sau dấu hai chấm cùng dòng, hoặc ở các dòng kế tiếp.
+        sau_hai_cham = d.split(":", 1)[1] if ":" in d else ""
+        for ke in [sau_hai_cham] + dong[i + 1:i + 4]:
+            gt = chuan_gioi_tinh(ke)
+            if gt:
+                return gt
+    return ""
+
+
 def ten_tu_text(text: str) -> str:
     """Tên từ innerText trang Trung tâm tài khoản: dòng ngay SAU nhãn "Trang cá nhân"/"Profile"."""
     dong = [d.strip() for d in str(text or "").splitlines()]
@@ -290,13 +386,11 @@ def ten_tu_text(text: str) -> str:
     return ""
 
 
-def lay_bang_trinh_duyet(manager, account, *, timeout: int = 120,
-                         log: Optional[Callable[[str], None]] = None) -> dict:
-    """Mở TRÌNH DUYỆT của acc vào trang Trung tâm tài khoản rồi đọc tên + ngày sinh.
+def _doc_trang(manager, account, url: str, timeout: int = 120) -> tuple:
+    """Mở trình duyệt của acc vào ``url``, đọc chữ vùng nội dung (action chỉ-đọc ``readmain``).
 
-    Dùng action chỉ-đọc ``readmain`` của ``fbupload_agent`` (không bấm gì, không đăng gì).
-    Trả ``{"ten", "ngay_sinh", "loi"}``. LUÔN đóng trình duyệt, kể cả khi lỗi lập trình —
-    bài học 06/10: bỏ rơi Firefox thì agent trong đó vẫn chạy tiếp.
+    Trả ``(state, chu)``. LUÔN đóng trình duyệt, kể cả khi lỗi lập trình — bài học 06/10: bỏ rơi
+    Firefox thì agent trong đó vẫn chạy tiếp.
     """
     import json
     import os
@@ -304,13 +398,11 @@ def lay_bang_trinh_duyet(manager, account, *, timeout: int = 120,
 
     from . import fbbusiness
 
-    noi = log or (lambda _m: None)
     profile = manager.profile_dir(account)
     manager.close(account, wait=8.0)
     fbbusiness.clear(profile)
     fbbusiness.put_command(profile, action="readmain", dumpDelay=15000, limit=6000)
-    noi(f"{account.id}: mở Trung tâm tài khoản để đọc ngày sinh…")
-    manager.launch(account, url=NGAY_SINH_URL)
+    manager.launch(account, url=url)
     # TRINH DUYET DA MO -- tu day moi thu phai nam trong try/finally.
     try:
         ket = fbbusiness.wait_state(profile, {"main-text", "logged-out", "checkpoint"},
@@ -327,17 +419,52 @@ def lay_bang_trinh_duyet(manager, account, *, timeout: int = 120,
         ket = {"state": "loi", "detail": str(exc)[:200]}
     finally:
         manager.close(account, wait=15.0)
+        try:
+            fbbusiness.clear(profile)        # khong de lenh readmain sot lai (lenh cu tu chay lai)
+        except Exception:  # noqa: BLE001
+            pass
+    return str((ket or {}).get("state") or ""), str((ket or {}).get("detail") or "")
 
-    state = str((ket or {}).get("state") or "")
-    chu = str((ket or {}).get("detail") or "")
-    if state == "logged-out":
-        return {"ten": "", "ngay_sinh": "", "loi": "acc đã đăng xuất"}
-    if state == "checkpoint":
-        return {"ten": "", "ngay_sinh": "", "loi": "acc bị checkpoint"}
-    if state != "main-text":
-        return {"ten": "", "ngay_sinh": "", "loi": f"không đọc được trang ({state or 'hết giờ'})"}
-    ns = ngay_sinh_tu_text(chu)
-    return {"ten": ten_tu_text(chu), "ngay_sinh": ns,
+
+def lay_bang_trinh_duyet(manager, account, *, timeout: int = 120,
+                         log: Optional[Callable[[str], None]] = None,
+                         doc_trang: Optional[Callable] = None) -> dict:
+    """Mở TRÌNH DUYỆT của acc đọc NGÀY SINH + GIỚI TÍNH (chỉ đọc, không bấm gì).
+
+    Trang hồ sơ "Chi tiết về bạn" hiện cả hai -> thường chỉ MỘT lần mở. Trang đó không hiện
+    ngày sinh (acc ẩn năm sinh) -> mở thêm Trung tâm tài khoản. Trình duyệt đi qua proxy của
+    acc như mọi lần mở khác. Trả ``{"ten", "ngay_sinh", "gioi_tinh", "loi"}``.
+    ``doc_trang(url) -> (state, chu)`` tiêm cho thước.
+    """
+    noi = log or (lambda _m: None)
+    doc = doc_trang or (lambda url: _doc_trang(manager, account, url, timeout))
+    rong = {"ten": "", "ngay_sinh": "", "gioi_tinh": ""}
+
+    def hong(state: str):
+        if state == "logged-out":
+            return dict(rong, loi="acc đã đăng xuất")
+        if state == "checkpoint":
+            return dict(rong, loi="acc bị checkpoint")
+        if state != "main-text":
+            return dict(rong, loi=f"không đọc được trang ({state or 'hết giờ'})")
+        return None
+
+    noi(f"{account.id}: mở trang hồ sơ để đọc ngày sinh + giới tính…")
+    state, chu = doc(CA_NHAN_URL)
+    loi = hong(state)
+    if loi:
+        return loi
+    ns = ngay_sinh_tu_ho_so(chu)
+    gt = gioi_tinh_tu_text(chu)
+    ten = ""
+    if not ns:
+        noi(f"{account.id}: hồ sơ không hiện đủ ngày sinh — mở Trung tâm tài khoản…")
+        state, chu2 = doc(NGAY_SINH_URL)
+        if not hong(state):
+            ns = ngay_sinh_tu_text(chu2)
+            ten = ten_tu_text(chu2)
+            gt = gt or gioi_tinh_tu_text(chu2)
+    return {"ten": ten, "ngay_sinh": ns, "gioi_tinh": gt,
             "loi": "" if ns else "trang không hiện ngày sinh"}
 
 
@@ -375,6 +502,28 @@ def dat_ngay_sinh(account, ngay_sinh: str) -> bool:
     return True
 
 
+def gioi_tinh_cua(account) -> str:
+    """Giới tính đã lưu của acc (rỗng = chưa đặt)."""
+    return str((getattr(account, "extra", None) or {}).get(KHOA_GIOI_TINH) or "").strip()
+
+
+def dat_gioi_tinh(account, gioi_tinh: str) -> bool:
+    """Ghi giới tính vào ``extra``. Nhận chữ bất kỳ -> chuẩn hoá về Nam/Nữ/Khác.
+
+    Chuỗi rỗng = XOÁ giới tính đã lưu. Trả True nếu có thay đổi.
+    """
+    if not isinstance(getattr(account, "extra", None), dict):
+        account.extra = {}
+    moi = chuan_gioi_tinh(gioi_tinh) if str(gioi_tinh or "").strip() else ""
+    if gioi_tinh_cua(account) == moi:
+        return False
+    if moi:
+        account.extra[KHOA_GIOI_TINH] = moi
+    else:
+        account.extra.pop(KHOA_GIOI_TINH, None)
+    return True
+
+
 def thieu_ten(accounts) -> list:
     """Các acc CHƯA có tên -> chỉ lấy cho mấy acc này (lấy lại hết mỗi lần mở tool là vô ích)."""
     return [a for a in accounts if not ten_cua(a)]
@@ -383,3 +532,13 @@ def thieu_ten(accounts) -> list:
 def thieu_ngay_sinh(accounts) -> list:
     """Các acc CHƯA có ngày sinh. Ngày sinh không đổi -> lấy một lần cho cả đời acc."""
     return [a for a in accounts if not ngay_sinh_cua(a)]
+
+
+def thieu_gioi_tinh(accounts) -> list:
+    """Các acc CHƯA có giới tính."""
+    return [a for a in accounts if not gioi_tinh_cua(a)]
+
+
+def thieu_ho_so(accounts) -> list:
+    """Acc còn thiếu NGÀY SINH hoặc GIỚI TÍNH — hai thứ phải mở trình duyệt mới đọc được."""
+    return [a for a in accounts if not ngay_sinh_cua(a) or not gioi_tinh_cua(a)]

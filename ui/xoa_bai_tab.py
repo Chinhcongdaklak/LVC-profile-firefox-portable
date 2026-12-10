@@ -254,6 +254,7 @@ class XoaBaiTab(ctk.CTkFrame):
         acc = self.app.store.get(acc_id) if hasattr(self.app, "store") else None
         if acc is None:
             return ""
+        xb.dang_ky_proxy(acc)
         ck = (getattr(acc, "cookie", "") or "").strip()
         if ck:
             return ck
@@ -300,7 +301,21 @@ class XoaBaiTab(ctk.CTkFrame):
         """Token da luu cua acc (cot "Token" bang Quan ly acc = extra["token"]); fallback cache phien."""
         acc = self.app.store.get(acc_id) if hasattr(self.app, "store") else None
         tok = str((getattr(acc, "extra", None) or {}).get("token") or "").strip() if acc else ""
-        return tok or (self._acc_token.get(acc_id) or "").strip()
+        tok = tok or (self._acc_token.get(acc_id) or "").strip()
+        self._nho_token(acc_id, tok)
+        return tok
+
+    def _nho_token(self, acc_id: str, tok: str) -> None:
+        """Token nay la cua acc nao -> moi lenh Graph dung no di qua proxy cua acc do."""
+        if not tok:
+            return
+        try:
+            from core import proxy_acc
+            acc = self.app.store.get(acc_id) if hasattr(self.app, "store") else None
+            if acc is not None:
+                proxy_acc.dang_ky_token(tok, acc)
+        except Exception:  # noqa: BLE001
+            pass
 
     def _o_token(self, d: dict) -> str:
         """Cot "Token": token cua dong, da CHE bot + noi ro tu dau ra."""
@@ -677,7 +692,10 @@ class XoaBaiTab(ctk.CTkFrame):
         # CHOT o nhap + cookie ngay o LUONG CHINH: doc widget tk tu luong nen -> RuntimeError
         # "main thread is not in main loop" (da do that 07/10).
         luong = max(1, self._int(self.luong_entry, 2))
-        items = [(a, self._cookie_acc(a)) for a in accs]
+        def px(aid):
+            acc = self.app.store.get(aid) if hasattr(self.app, "store") else None
+            return acc.get_proxy() if acc is not None and hasattr(acc, "get_proxy") else None
+        items = [(a, self._cookie_acc(a), px(a)) for a in accs]   # qua proxy của chính acc
 
         def work():
             from core import checkwall
@@ -1006,6 +1024,15 @@ class XoaBaiTab(ctk.CTkFrame):
                 "txt": self.txt_entry.get().strip(), "nen_dung": lambda: self._stopped,
                 "on_row": self._on_row}
         self._log(f"=== {'QUÉT TRƯỚC' if dry else 'XOÁ THẬT'} {len(dong)} fanpage, luồng {tham['so_luong']} ===")
+        # Ghi RO khoang ngay THAT cua tung dong: dong "Se xoa: ..." o khoi Thoi diem xoa chi la XEM
+        # TRUOC, chua bam "Ap dung" thi dong van giu khoang cu (nguoi dung tuong khoang moi -> 0 bai).
+        tu_xt, den_xt, loi_xt, _mt = self._tinh_khoang()
+        for d in dong:
+            ten = d.get("page_ten") or d["page_id"]
+            self._log(f"  • {ten}: khoảng {d.get('tu') or 'từ bài đầu tiên'} → {d.get('den') or 'hôm nay'}")
+            if not loi_xt and ((d.get("tu") or "") != (tu_xt or "") or (d.get("den") or "") != (den_xt or "")):
+                self._log(f"    ⚠ khác khoảng đang chọn ở 'Thời điểm xoá' ({tu_xt or 'từ đầu'} → {den_xt or 'hôm nay'}) "
+                          f"— muốn dùng khoảng đó thì bấm “✓ Áp dụng thời gian xoá vào acc” trước.")
 
         def chay():
             try:

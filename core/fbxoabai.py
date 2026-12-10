@@ -143,16 +143,64 @@ def _goi_lai(ham) -> tuple:
     raise last
 
 
+#: PROXY THEO ACC (25/11). Truoc day MOI request o day (trang business_locations lay token + moi lenh
+#: Graph) di THANG bang IP may, trong khi trinh duyet cua acc di qua proxy -> Facebook thay cung mot
+#: phien (cookie + token) nhay giua hai IP -> acc de dinh checkpoint. Gio: noi nao lay cookie cua acc
+#: thi goi dang_ky_proxy(acc); _get/_delete do c_user trong cookie gui kem de chon dung proxy acc do.
+def dang_ky_proxy(account) -> None:
+    """Nho acc de moi request kem cookie acc do di qua DUNG proxy cua no (core.proxy_acc)."""
+    from core import proxy_acc
+    proxy_acc.dang_ky(account)
+
+
+def _nho_token(token, account) -> None:
+    from core import proxy_acc
+    proxy_acc.dang_ky_token(token, account)
+
+
+def _token_cua(url: str = "", params: Optional[dict] = None) -> str:
+    """access_token cua request: trong params, hoac NAM TRONG URL (link ``paging.next`` cua Graph mang
+    san token, params rong) -- thieu buoc nay thi trang 2 tro di khong do ra acc -> di IP may."""
+    t = str((params or {}).get("access_token") or "").strip()
+    if t or not url:
+        return t
+    try:
+        from urllib.parse import parse_qs, urlsplit
+        return str((parse_qs(urlsplit(str(url)).query).get("access_token") or [""])[0]).strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def proxy_theo_cookie(cookie_text: str = "", params: Optional[dict] = None, url: str = ""):
+    """Tham so ``proxies`` cua requests: proxy cua acc so huu cookie / token nay; co dau hieu acc ma
+    khong do ra acc -> CHAN (khong di IP may). Xem ``core.proxy_acc.cho_request``."""
+    from core import proxy_acc
+    return proxy_acc.cho_request(cookie_text, _token_cua(url, params))
+
+
+def _ke_thua(cookie: str, params: dict, du_lieu, url: str = "") -> None:
+    """Page token Graph vua tra ve la cua acc dang goi -> nho de cac lenh sau (chi co token) van qua proxy."""
+    try:
+        from core import proxy_acc
+        proxy_acc.ke_thua_token(du_lieu, proxy_acc.chu_cua(cookie, _token_cua(url, params)))
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _get(url: str, params: dict, cookie: str = "") -> tuple:
     def go():
-        r = _requests().get(url, params=params, headers=_headers(cookie), timeout=TIMEOUT)
-        return r.status_code, _json(r), dict(r.headers)
+        r = _requests().get(url, params=params, headers=_headers(cookie), timeout=TIMEOUT,
+                            proxies=proxy_theo_cookie(cookie, params, url))
+        d = _json(r)
+        _ke_thua(cookie, params, d, url)
+        return r.status_code, d, dict(r.headers)
     return _goi_lai(go)
 
 
 def _delete(url: str, params: dict, cookie: str = "") -> tuple:
     def go():
-        r = _requests().delete(url, params=params, headers=_headers(cookie), timeout=TIMEOUT)
+        r = _requests().delete(url, params=params, headers=_headers(cookie), timeout=TIMEOUT,
+                               proxies=proxy_theo_cookie(cookie, params, url))
         return r.status_code, _json(r), dict(r.headers)
     return _goi_lai(go)
 
@@ -482,6 +530,11 @@ def token_tu_business(account=None, *, cookie: str = "", proxy=None,
         ck = (getattr(account, "cookie", "") or "").strip()
     if not ck:
         return "", "acc chưa có cookie"
+    if proxy is None and account is not None:
+        try:
+            proxy = account.get_proxy()          # trang lay token cung phai di qua proxy cua acc
+        except Exception:  # noqa: BLE001
+            proxy = None
     lay = get or (lambda url, c, px: _lay_trang(url, c, px))
     try:
         final_url, html, status = lay(TOKEN_URL, ck, proxy)
@@ -598,13 +651,17 @@ def token_tu_cookie(manager, account, *, log: Optional[Callable[[str], None]] = 
     Facebook mới có thể vẫn không lộ token -> khi đó dán token tay vào ô Token.
     """
     noi = log or (lambda _m: None)
+    dang_ky_proxy(account)
     tok, loi = token_tu_business(account, get=get)
     if tok:
+        _nho_token(tok, account)
         noi(f"[{account.id}] lấy token qua business_locations (HTTP): {che_token(tok)}")
         return tok, ""
     noi(f"[{account.id}] HTTP không ra ({loi}); mở trình duyệt vào business_locations...")
     try:
-        return token_qua_browser(manager, account, log=log)
+        tok, loi = token_qua_browser(manager, account, log=log)
+        _nho_token(tok, account)
+        return tok, loi
     except Exception as exc:  # noqa: BLE001
         return "", str(exc)
 
@@ -860,6 +917,28 @@ def token_cua_page(page_id: str, token: str, *, cookie: str = "",
     return "", (loi or f"token không quản lý page {page_id} (cần token của acc nắm page này)")
 
 
+def bai_moi_nhat(page_id: str, tokens: list, *, cookie: str = "",
+                 get: Optional[Callable] = None) -> str:
+    """Ngay (dd/mm/yyyy) bai MOI NHAT cua page (khong loc khoang). Khong doc duoc -> ""."""
+    get = get or _get
+    for tok in tokens or []:
+        for canh in CANH_BAI:
+            st, d, _h = get(f"{GRAPH}/{page_id}/{canh}",
+                            {"fields": "id,created_time", "limit": 1, "access_token": tok}, cookie)
+            code, _m = ma_loi(d)
+            if code or st >= 400:
+                continue
+            ds = (d or {}).get("data") or []
+            if ds and ds[0].get("created_time"):
+                try:
+                    t = datetime.strptime(str(ds[0]["created_time"])[:10], "%Y-%m-%d")
+                except ValueError:
+                    return str(ds[0]["created_time"])[:10]
+                return t.strftime("%d/%m/%Y")
+            return ""
+    return ""
+
+
 def chay_xoa(page_id: str, token: str, tu: str, den: str, loai: str = "tat_ca", *,
              dry: bool = True, gioi_han: int = 0, cach_giay: float = 2.0, luong_xoa: int = 10,
              cookie: str = "",
@@ -898,7 +977,11 @@ def chay_xoa(page_id: str, token: str, tu: str, den: str, loai: str = "tat_ca", 
     if bando:
         noi(f"[{page_id}] token quản lý {len(bando)} page — xoá bằng page token khớp từng bài")
     else:
-        noi(f"[{page_id}] không thấy page token (token có quyền pages_manage_posts không?) — thử token hiện tại")
+        me = thong_tin_token(token, cookie=cookie, get=get)
+        if not me["loi"] and str(me["id"]) == str(page_id):
+            noi(f"[{page_id}] token là của chính page {me['name'] or page_id} — dùng luôn")
+        else:
+            noi(f"[{page_id}] không thấy page token (token có quyền pages_manage_posts không?) — thử token hiện tại")
     try:
         # Xoa HET (tat_ca) thi khong can phan loai -> khoi lay attachments, nhanh hon.
         bai = _liet_ke_thu_token(page_id, _token_liet_ke(page_id, token, bando), since, until,
@@ -917,6 +1000,16 @@ def chay_xoa(page_id: str, token: str, tu: str, den: str, loai: str = "tat_ca", 
                  "loai": phan_loai(p), "message": str(p.get("message") or "")[:80],
                  "permalink_url": str(p.get("permalink_url") or "")} for p in khop]
     noi(f"[{page_id}] {len(bai)} bài trong khoảng, {len(khop)} bài khớp thể loại '{NHAN_LOAI.get(loai, loai)}'")
+    if not bai:
+        # 0 bai trong khoang -> noi luon page CO bai khong va bai moi nhat ngay nao (hay gap: khoang
+        # cua dong khong phai khoang nguoi dung tuong, vd quen bam "Ap dung thoi gian xoa").
+        moi = bai_moi_nhat(page_id, _token_liet_ke(page_id, token, bando), cookie=cookie, get=get)
+        kq["moi_nhat"] = moi
+        if moi:
+            noi(f"[{page_id}] ⚠ page VẪN CÓ bài — mới nhất đăng {moi}, nằm NGOÀI khoảng "
+                f"{tu or 'từ đầu'} → {den or 'hôm nay'}. Chỉnh 'Thời điểm xoá' rồi bấm ✓ Áp dụng.")
+        else:
+            noi(f"[{page_id}] page không có bài nào (hoặc token không đọc được bài).")
     if dry:
         kq["ok"] = True
         return kq

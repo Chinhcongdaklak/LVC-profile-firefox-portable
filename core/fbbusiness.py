@@ -186,7 +186,7 @@ def upload(
 
     Tra ve mot chuoi mo ta ket qua. Nem BusinessError neu hong.
     """
-    from . import autoup, fbupload
+    from . import autoup, fblocale, fbupload
 
     noi = log or (lambda _m: None)
     if not os.path.isfile(video_path):
@@ -302,8 +302,15 @@ def upload_group(
     timeout: float = 900.0,
     medias: Optional[list] = None,
     random_bg: bool = True,
+    *,
+    dich: str = "",
+    url: str = "",
+    nhan_ai: bool = False,
 ) -> str:
     """Dang video vao mot nhom Facebook bang acc da chon.
+
+    ``dich`` = "canhan" / "page": dang THANG len trang ca nhan / trang fanpage (xem
+    ``upload_truc_tiep``) -- cung o soan bai, khong qua Business Suite.
 
     Khac fanpage: nhom khong qua Business Suite ma dang thang tren trang nhom.
     Cac buoc do agent lam (xem core/assets/fbupload_agent.js): bam o soan bai ->
@@ -312,7 +319,7 @@ def upload_group(
     ``medias``: danh sach duong dan (anh + video) de GOP nhieu media vao MOT bai.
     Rong -> dang mot file ``video_path`` nhu cu.
     """
-    from . import autoup, fbupload
+    from . import autoup, fblocale, fbupload
 
     noi = log or (lambda _m: None)
     if not os.path.isfile(video_path):
@@ -327,7 +334,8 @@ def upload_group(
     manager.close(account, wait=10.0)
     clear(profile)
     put_command(profile, action="group", path=os.path.abspath(video_path),
-                caption=caption, kind=kind,
+                caption=caption, kind=kind, dich=dich or None,
+                nhanAi=bool(nhan_ai), ma=str(int(time.time() * 1000)),
                 mime=fbupload.mime_of(video_path),
                 medias=media_items if len(media_items) > 1 else None,
                 randomBg=bool(random_bg) and kind == "text",
@@ -335,18 +343,26 @@ def upload_group(
                 publishWait=int(max(60, timeout / 3)),
                 doneTimeout=int(max(60, timeout - 180)))
 
-    noi("mở trang nhóm...")
-    manager.launch(account, url=autoup.group_url(group_id))
+    if dich == "canhan":
+        thoat = fblocale.bo_quyen_page(profile)
+        noi("mở trang cá nhân..." + (f" (thoát quyền page {thoat})" if thoat else ""))
+    elif dich == "page":
+        dat_quyen_page(profile, group_id)
+        noi(f"chuyển sang quyền page {group_id}, mở trang fanpage...")
+    else:
+        noi("mở trang nhóm...")
+    manager.launch(account, url=url or autoup.group_url(group_id))
 
     HONG = {SPAM_STATE,
             "no-composer", "no-file-input", "no-path", "bad-path", "no-such-file",
             "file-api-error", "attach-error", "file-read-error", "ask-file-error",
             "caption-failed", "no-publish-button", "publish-error", TITLE_LONG_STATE,
-            "video-slow", "click-error", "error", "group-join-pending"}
+            "video-slow", "click-error", "error", "group-join-pending",
+            "audience-failed", "ai-label-failed"}
     XONG = {"publish-done", "publish-timeout"} if publish else {"caption-filled"}
     HONG = HONG | {LANG_STATE}
 
-    nhan_hoso = f"nhom-{group_id}"
+    nhan_hoso = {"canhan": "canhan", "page": f"pagett-{group_id}"}.get(dich, f"nhom-{group_id}")
     try:
         xong = wait_state(profile, XONG | HONG | set(ACC_STATES), timeout=timeout,
                           app_dir=app_dir_cua(manager, account))
@@ -394,12 +410,97 @@ def upload_group(
             manager.close(account, wait=15.0)
         except OSError:
             pass
+        if dich:
+            # Lenh con sot se tu chay lai (DANG TRUNG) lan sau mo trinh duyet -> xoa ngay;
+            # quyen Page cung tra ve ca nhan de khong anh huong viec khac cua acc.
+            clear(profile)
+            if dich == "page":
+                fblocale.bo_quyen_page(profile)
 
     if not publish:                       # test: chi nap composer, khong bam Dang
         noi("đã nạp bài vào composer nhóm (chưa đăng)")
         return "đã nạp vào composer nhóm, chưa đăng"
+    if dich == "canhan":
+        noi("đã đăng lên trang cá nhân")
+        return "đã đăng lên trang cá nhân"
+    if dich == "page":
+        noi("đã đăng thẳng lên fanpage")
+        return "đã đăng thẳng lên fanpage"
     noi("đã đăng vào nhóm")
     return "đã đăng vào nhóm"
+
+
+def dat_quyen_page(profile_dir: str, page_id: str) -> bool:
+    """Chuyen acc sang QUYEN PAGE bang cookie ``i_user`` = id page (Firefox phai dang DONG).
+
+    Facebook dat ``i_user`` khi "dung Facebook voi tu cach Trang"; ghi san cookie nay thi
+    mo len la dang o trang Page -- khong phai bam nut "Chuyen" (nut do do theo CHU).
+    """
+    from . import cookies as cookie_module
+    page_id = str(page_id or "").strip()
+    if not page_id.isdigit():
+        return False
+    import time as _t
+    ck = cookie_module.Cookie(name="i_user", value=page_id, host=".facebook.com", path="/",
+                              expiry=int(_t.time()) + 365 * 86400, secure=True,
+                              http_only=True, same_site=0)
+    try:
+        cookie_module.write_to_profile(profile_dir, [ck])
+        return True
+    except (cookie_module.CookieError, OSError):
+        return False
+
+
+def id_trang_moi(account, page_id: str, get=None) -> str:
+    """ID TRANG (profile id 6159...) cua fanpage -- cai ma cookie ``i_user`` can.
+
+    Nguoi dung thuong nhap ID Business Suite (vd 1290010457538820); Facebook chuyen huong
+    facebook.com/<id do> ve /people/<ten>/<profile id>/ -> doc o URL cuoi. "" = khong ra.
+    """
+    import re
+
+    from . import autoup, fbthongtin
+    goi = get or fbthongtin._get_that
+    try:
+        cuoi, html = goi(autoup.page_url(page_id), account.cookie or "",
+                         account.get_proxy())[:2]
+    except Exception:  # noqa: BLE001
+        return ""
+    # Trang khong cho khach xem: FB da ve login nhung next= van mang dung ID trang.
+    from urllib.parse import unquote
+    m = re.search(r"/login/?[^?]*[?]next=https://www[.]facebook[.]com/([0-9]{10,})/?$", unquote(cuoi))
+    if m:
+        return m.group(1)
+    if "login" in cuoi or "checkpoint" in cuoi:
+        return ""
+    m = (re.search(r"/people/[^/]+/(\d+)", cuoi) or re.search(r"profile\.php\?id=(\d+)", cuoi)
+         or re.search(r'"userID":"(\d{6,})"', html or ""))
+    return m.group(1) if m else ""
+
+
+#: Trang ca nhan cua acc dang dang nhap.
+CANHAN_URL = "https://www.facebook.com/me"
+
+
+def upload_truc_tiep(manager, account, dich: str, page_id: str, video_path: str,
+                     caption: str = "", kind: str = "video", publish: bool = True,
+                     log: Optional[Callable[[str], None]] = None, timeout: float = 900.0,
+                     medias: Optional[list] = None, nhan_ai: bool = True) -> str:
+    """Dang THANG (khong qua Business Suite) len trang ca nhan (``dich="canhan"``) hoac
+    trang fanpage (``dich="page"``, acc chuyen sang quyen page truoc)."""
+    if dich == "page":
+        if not str(page_id or "").strip():
+            raise BusinessError("Chưa nhập ID fanpage.")
+        pid = id_trang_moi(account, page_id)
+        if not pid:
+            raise BusinessError(f"Không tìm ra ID trang của fanpage {page_id} — "
+                                "kiểm tra lại ID/link fanpage và phiên đăng nhập của acc.")
+        url = f"https://www.facebook.com/profile.php?id={pid}"
+    else:
+        dich, pid, url = "canhan", "", CANHAN_URL
+    return upload_group(manager, account, pid, video_path, caption=caption, kind=kind,
+                        publish=publish, log=log, timeout=timeout, medias=medias,
+                        random_bg=False, dich=dich, url=url, nhan_ai=nhan_ai)
 
 
 def health_check(manager, account, page_id: str, timeout: float = 150.0) -> tuple:

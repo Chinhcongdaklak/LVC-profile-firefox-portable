@@ -531,8 +531,9 @@ _PRECLICK_BAD = {"no-create-button", "no-form", "no-name-input",
 
 def _managed_page_ids(account, cookie: str = ""):
     """{id} cac page acc dang quan ly, qua cookie. None neu khong doc duoc."""
-    from . import fbpage
+    from . import fbpage, proxy_acc
     try:
+        proxy_acc.dang_ky(account, cookie)       # cookie tuoi cua acc -> goi qua proxy cua acc
         pages, _err = fbpage.list_managed_pages(cookie or account.cookie)
         return {str(p.get("id")) for p in pages if p.get("id")}, pages
     except Exception:  # noqa: BLE001
@@ -584,7 +585,7 @@ def _raise_form_error(st, result) -> None:
     if st == "checkpoint":
         raise AccountBlockedError(
             "ACC BỊ CHECKPOINT — Facebook giữ acc lại để xác minh. Gỡ checkpoint "
-            "bằng tay rồi thử lại.")
+            "bằng tay rồi thử lại." + (f" ({detail[:120]})" if detail else ""))
     if st == "logged-out":
         raise AccountBlockedError("ACC ĐÃ BỊ ĐĂNG XUẤT — đăng nhập lại acc.")
     if st in _FORM_INPUT:
@@ -979,7 +980,8 @@ def enable_professional(manager, account, timeout: float = 120.0,
     elif st == "checkpoint":
         raise AccountBlockedError(
             "ACC BỊ CHECKPOINT — Facebook giữ acc lại để xác minh. Đăng nhập "
-            "acc bằng tay để gỡ checkpoint rồi thử lại.")
+            "acc bằng tay để gỡ checkpoint rồi thử lại."
+            + (f" ({str(result.get('detail') or '')[:120]})" if result.get("detail") else ""))
     elif st == "logged-out":
         raise AccountBlockedError(
             "ACC ĐÃ BỊ ĐĂNG XUẤT — cookie không còn dùng được. Đăng nhập lại acc.")

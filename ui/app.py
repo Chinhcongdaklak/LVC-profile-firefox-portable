@@ -22,6 +22,7 @@ from core import licensing
 from core import proxy as proxy_module
 from core import autostart
 from core import autoup as autoup_module
+from core import avatar as avatar_module
 from core import fbbusiness
 from core import fbthongtin as tt_module
 from core import fblocale
@@ -37,7 +38,9 @@ from core import trang_thai as trang_thai_module
 from core.store import Account, AccountStore, STATUSES
 
 from . import login
+from . import mau_acc
 from .autoup_tab import AutoUpTab, AutoUpTabs
+from .chon_nhanh import ChonNhanhCombo
 from .dialogs import (
     AccountDialog,
     ColumnDialog,
@@ -107,7 +110,9 @@ COLUMNS = (
     ("stt", "#", 44, "center"),
     ("id", "ID acc", 170, "w"),
     ("fb_name", "Tên acc", 150, "w"),
+    ("avatar", "Avatar", 85, "center"),
     ("dob", "Ngày sinh", 95, "center"),
+    ("gender", "Giới tính", 80, "center"),
     ("password", "Mật khẩu", 120, "w"),
     ("mail", "Mail khôi phục", 190, "w"),
     ("twofa", "2FA", 90, "center"),
@@ -127,9 +132,9 @@ COLUMNS = (
 #: # · ID acc · Ten acc · Nhom · Dang chay · Ghi chu · Trang thai · Ngay sinh · Mail khoi phuc ·
 #: Mat khau · 2FA · Profile · Cookie · Proxy · Mui gio · Chuyen nghiep · Token. Chi ap khi nguoi
 #: dung CHUA tung chinh "Cot hien thi" (settings.column_order rong); da chinh thi theo lan cuoi.
-THU_TU_COT_MAC_DINH = ("stt", "id", "fb_name", "group", "running", "note", "status", "dob",
-                       "mail", "password", "twofa", "profile", "cookie", "proxy", "identity",
-                       "pro", "token")
+THU_TU_COT_MAC_DINH = ("stt", "id", "fb_name", "avatar", "group", "running", "note", "status",
+                       "dob", "gender", "mail", "password", "twofa", "profile", "cookie",
+                       "proxy", "identity", "pro", "token")
 
 
 def thu_tu_cot_mac_dinh(da_luu) -> list:
@@ -173,6 +178,9 @@ class App(ctk.CTk):
             pass
         ctk.set_appearance_mode(self.settings.appearance)
         self.store = AccountStore()
+        # MOI request dung cookie/token cua acc phai di qua proxy cua CHINH acc do.
+        from core import proxy_acc as _pxa
+        _pxa.dat_kho(self.store)
         self.relays = RelayManager()
         self.manager = ProfileManager(self.settings, self.relays)
         # Nap REGISTRY MO-DUN (ADR-028): moi chuc nang la 1 mo-dun trong core/modun,
@@ -203,6 +211,13 @@ class App(ctk.CTk):
                 lambda: self.set_status(m[:160])))
         self.autoup.ghi_trang_thai = self._tt_tu_job("fb")
         self._wire_uploader()
+        # Thong ke follow + luot xem video tung fanpage (hien ngay duoi ten page o thanh ben).
+        # DA TAT (nguoi dung 25/11): lay token de doc so lam acc bi checkpoint nhieu -> _ptk.BAT = False:
+        # khong kho, khong lich tu cap nhat, an nut "Thong ke view" + khung thong ke + muc chuot phai.
+        from core import page_thong_ke as _ptk
+        self.thong_ke_page = _ptk.KhoThongKe(
+            os.path.join(os.path.dirname(self.store.path), "page_thong_ke.json")) if _ptk.BAT else None
+        self._dang_cap_nhat_tk = False
 
         # Auto dang X: manager RIENG (data/x_autoup) -> job X khong tron voi job Facebook.
         # platform="x": job nhan ca anh/bai chu (effective_kind "auto"), khong lay ten
@@ -238,21 +253,29 @@ class App(ctk.CTk):
         tab_group = self.tabs.add(NHOM_TAB)
         tab_x_dang = self.tabs.add("🐦 Auto đăng X")
         tab_yt_dang = self.tabs.add("▶️ Auto đăng YouTube")
-        tab_chat = self.tabs.add("💬 Nhắn tin AI")
-        tab_create = self.tabs.add("🏗 Tạo fanpage")
+        # Tab "Nhắn tin AI" + "Tạo fanpage" AN khoi thanh tab (yeu cau nguoi dung 07/12):
+        # van dung noi dung trong frame ROI (khong add vao tabview) -> cac tham chieu /
+        # dinh tuyen mo-dun khong vo; chi la khong hien tab de bam.
+        tab_chat = ctk.CTkFrame(self)
+        tab_create = ctk.CTkFrame(self)
         tab_tuongtac = self.tabs.add("🤝 Tương tác")
         tab_rename = self.tabs.add("✏️ Đổi tên file")
         tab_xoabai = self.tabs.add("🗑 Xoá bài viết")
+        tab_checkpx = self.tabs.add("🌐 Check proxy")
+        tab_hotmail = self.tabs.add("📧 Hotmail")
+        tab_ketnoi_ai = self.tabs.add("🔗 Kết nối AI")
 
         # "Quan ly acc" co HAI TAB CON: Facebook (bang acc nhu cu) va X.com (danh
         # sach acc + thu muc profile RIENG, khong tron voi acc Facebook).
         from .x_acc_tab import XAccTab, X_TAB_TITLE
         from .yt_acc_tab import YtAccTab, YT_TAB_TITLE
+        from .tt_acc_tab import TikTokAccTab, TT_TAB_TITLE
         self.acc_tabs = ctk.CTkTabview(tab_acc, anchor="w")
         self.acc_tabs.pack(fill="both", expand=True)
         tab_fb = self.acc_tabs.add("📘 Facebook")
         tab_x = self.acc_tabs.add(X_TAB_TITLE)
         tab_yt = self.acc_tabs.add(YT_TAB_TITLE)
+        tab_tt = self.acc_tabs.add(TT_TAB_TITLE)
         self._build_toolbar(tab_fb)
         self._build_table(tab_fb)
         self._build_detail()
@@ -260,6 +283,8 @@ class App(ctk.CTk):
         self.x_acc_tab.pack(fill="both", expand=True)
         self.yt_acc_tab = YtAccTab(tab_yt, self)
         self.yt_acc_tab.pack(fill="both", expand=True)
+        self.tt_acc_tab = TikTokAccTab(tab_tt, self)
+        self.tt_acc_tab.pack(fill="both", expand=True)
         nhan_manh_tab_con(self.acc_tabs)
         self.acc_tabs.set("📘 Facebook")
         # "Auto dang fanpage": hai tab con mac dinh "🌐 Công khai" (dang ngay) va
@@ -345,6 +370,21 @@ class App(ctk.CTk):
         from .xoa_bai_tab import XoaBaiTab
         self.xoa_bai_tab = XoaBaiTab(tab_xoabai, self)
         self.xoa_bai_tab.pack(fill="both", expand=True)
+        # Tab cuoi: check list proxy Live / Die (song song theo so luong, mac dinh 10).
+        from .check_proxy_tab import CheckProxyTab
+        self.check_proxy_tab = CheckProxyTab(tab_checkpx, self)
+        self.check_proxy_tab.pack(fill="both", expand=True)
+
+        from .hotmail_tab import HotmailTab
+        self.hotmail_tab = HotmailTab(tab_hotmail, self)
+        self.hotmail_tab.pack(fill="both", expand=True)
+
+        # Tab "Ket noi AI": chat voi Claude/GPT/Antigravity(Gemini)/DeepSeek de dieu khien tool.
+        # AI goi cong cu = cac mo-dun (core/ai_mcp phoi registry). Can modun da nap (ben duoi
+        # hoac tat_ca.nap() da chay o khoi tao); phoi theo registry hien co.
+        from .ai_tab import AiKetNoiTab
+        self.ketnoi_ai_tab = AiKetNoiTab(tab_ketnoi_ai, self)
+        self.ketnoi_ai_tab.pack(fill="both", expand=True)
         self.autoup.start()
         self.autoup_x.start()
         self.autoup_yt.start()
@@ -456,6 +496,8 @@ class App(ctk.CTk):
                             self.set_status(f"Tương tác trước khi đăng lỗi (bỏ qua): {exc}")
                 if cfg.is_group:
                     return self._upload_to_group(cfg, path, caption, acc_id)
+                if cfg.is_truc_tiep:
+                    return self._upload_truc_tiep(cfg, path, caption, acc_id)
                 if not cfg.page_id:
                     raise fbupload.UploadError("Chưa nhập ID fanpage.")
                 if cfg.is_lich:
@@ -470,8 +512,15 @@ class App(ctk.CTk):
                     return self._upload_via_browser(cfg, path, caption, acc_id, lich=hen)
                 if cfg.method == "browser":
                     return self._upload_via_browser(cfg, path, caption, acc_id)
+                from core import proxy_acc as _pxa
+                acc_px = self.store.get(acc_id) if acc_id else None
+                if acc_px is None:
+                    raise fbupload.UploadError(
+                        "Đăng bằng Graph token cần chọn ACC đăng (để đi qua proxy của acc đó) — "
+                        "không đăng bằng IP máy.")
                 return fbupload.upload_video(cfg.page_id, cfg.token, path,
-                                             description=caption)
+                                             description=caption,
+                                             proxies=_pxa.cua_acc(acc_px))
             return dang
 
         self.autoup.set_uploader_factory(factory)
@@ -749,6 +798,32 @@ class App(ctk.CTk):
         except fbbusiness.BusinessError as exc:
             raise fbupload.UploadError(str(exc)) from exc
 
+    def _upload_truc_tiep(self, cfg, path: str, caption: str, account_id: str = "") -> str:
+        """Dang THANG len trang ca nhan / fanpage (khong qua Business Suite)."""
+        acc_id = account_id or cfg.account_id
+        acc = self.store.get(acc_id) if acc_id else None
+        if acc is None:
+            raise fbupload.UploadError("Chưa chọn acc đăng.")
+        medias = self._gather_medias(path)
+        primary = medias[0] if medias else path
+        from core import reauth
+        noi = lambda m: self.set_status(f"{acc.id}: {m}")  # noqa: E731
+
+        def _dang():
+            return reauth.chay_lai_neu_logout(
+                self.manager, acc,
+                lambda: fbbusiness.upload_truc_tiep(
+                    self.manager, acc, "canhan" if cfg.is_canhan else "page", cfg.page_id,
+                    primary, caption=caption, kind=fbupload.kind_of(primary), log=noi,
+                    medias=medias if len(medias) > 1 else None,
+                    nhan_ai=bool(getattr(cfg, "nhan_ai", True))),
+                store=self.store, settings=self.settings, log=noi)
+
+        try:
+            return fblocale.chay_lai_neu_la_ngon_ngu(self.manager, acc, _dang, log=noi)
+        except fbbusiness.BusinessError as exc:
+            raise fbupload.UploadError(str(exc)) from exc
+
     @staticmethod
     def _gather_medias(path: str) -> list:
         """Danh sach media cua mot bai. [0] = file CHINH (video_path), [] = 1 file thuong.
@@ -921,8 +996,9 @@ class App(ctk.CTk):
         # hien duoc chung. Doi thanh dau phay cho nhin ra danh sach.
         self.search_entry.bind("<<Paste>>", self._paste_search)
 
-        self.group_filter = ctk.CTkOptionMenu(filters, values=["Tất cả nhóm"], width=150, command=lambda _v: self.refresh())
+        self.group_filter = ChonNhanhCombo(filters, values=["Tất cả nhóm"], width=150, command=lambda _v: self.refresh())
         self.group_filter.pack(side="left", padx=6)
+        self.group_filter.set("Tất cả nhóm")
 
         self.status_filter = ctk.CTkOptionMenu(
             filters, values=["Tất cả trạng thái", *STATUSES], width=160, command=lambda _v: self.refresh()
@@ -1050,6 +1126,7 @@ class App(ctk.CTk):
         # "Nhap / sua cookie" da nam trong menu con "Sua" -> bo o day cho do trung.
         self._menu.add_command(label="⏹ Đóng profile", command=self.close_profiles)
         self._menu.add_command(label="🧩 Tạo profile", command=self.create_profiles)
+        self._menu.add_command(label="🗑 Xoá profile (giữ acc)", command=self.delete_profiles)
         self._menu.add_command(label="💼 Bật chế độ chuyên nghiệp",
                                command=self.enable_professional_selected)
         # Doi User Agent: mot muc con moi category (iOS/Android/TV/Mac/Win...)
@@ -1107,6 +1184,12 @@ class App(ctk.CTk):
         pro_menu.add_command(label="Đánh dấu CHƯA bật",
                              command=lambda: self.set_pro_mode(store_module.PRO_CHUA))
         edit_menu.add_cascade(label="Chuyên nghiệp (cột)", menu=pro_menu)
+        gender_menu = self._make_menu(edit_menu)
+        for _gt in tt_module.GIOI_TINH_CHON:
+            gender_menu.add_command(label=_gt, command=lambda g=_gt: self.set_gender(g))
+        gender_menu.add_separator()
+        gender_menu.add_command(label="Xoá giới tính", command=lambda: self.set_gender(""))
+        edit_menu.add_cascade(label="Giới tính (cột)", menu=gender_menu)
         edit_menu.add_command(label="Sửa ghi chú...", command=self.edit_note)
         edit_menu.add_separator()
         lang_menu = self._make_menu(edit_menu)
@@ -1130,6 +1213,9 @@ class App(ctk.CTk):
         check_menu.add_command(label="Check proxy", command=self.check_proxies)
         check_menu.add_command(label="Check cookie", command=self.check_cookies)
         check_menu.add_command(label="Check tường (live/die)", command=self.check_walls)
+        check_menu.add_separator()
+        check_menu.add_command(label="🩺 Chẩn đoán trình duyệt trắng / không vào được",
+                               command=self.chan_doan_selected)
         self._menu.add_cascade(label="🔍 Check", menu=check_menu)
         # Hai lenh khop / bo khop mui gio da an khoi menu theo yeu cau. Muc nay
         # van tu chay khi tao profile va khi doi proxy (xem ProfileManager), nen
@@ -1144,6 +1230,20 @@ class App(ctk.CTk):
         copy_menu.add_command(label="Mail khôi phục", command=lambda: self._copy_field("recovery_mail"))
         copy_menu.add_command(label="Mã 2FA", command=self.copy_2fa)
         copy_menu.add_command(label="Cookie", command=lambda: self._copy_field("cookie"))
+        copy_menu.add_separator()
+        copy_menu.add_command(label="Proxy (host:port:user:pass)", command=self.copy_proxy)
+        copy_menu.add_command(
+            label="uid | mail | pass mail | mail KP của mail",
+            command=lambda: self._copy_combo(
+                "{id}|{recovery_mail}|{recovery_mail_password}|{recovery_mail_backup}",
+                "uid|mail|pass mail|mail KP"))
+        copy_menu.add_command(
+            label="id | pass | 2fa",
+            command=lambda: self._copy_combo("{id}|{password}|{twofa}", "id|pass|2fa"))
+        copy_menu.add_command(
+            label="mail | pass mail",
+            command=lambda: self._copy_combo(
+                "{recovery_mail}|{recovery_mail_password}", "mail|pass mail"))
         copy_menu.add_separator()
         copy_menu.add_command(label="Ghi chú", command=lambda: self._copy_field("note"))
         copy_menu.add_separator()
@@ -1160,7 +1260,9 @@ class App(ctk.CTk):
                                command=lambda: self._clean_autostart(quiet=False))
         self._menu.add_command(label="🍪 Lấy lại cookie mới (từ profile)",
                                command=self.save_cookie_from_profile)
-        self._menu.add_command(label="🪪 Lấy tên + ngày sinh",
+        self._menu.add_command(label="🔑 Passkey của acc (xem · xoá · xuất · nhập)",
+                               command=self.open_passkeys)
+        self._menu.add_command(label="🪪 Lấy thông tin acc (tên · ngày sinh · giới tính · avatar)",
                                command=self.lay_thong_tin_selected)
         self._menu.add_command(label="🔑 Lấy token (business_locations)",
                                command=self.lay_token_selected)
@@ -1553,9 +1655,14 @@ class App(ctk.CTk):
                   foreground=[("selected", "#ffffff")])
         style.map("Accounts.Treeview.Heading", background=[("active", colors["head_hover"])])
 
-        self.tree.tag_configure("logged", background=colors["logged_bg"])
-        self.tree.tag_configure("running", background=colors["running_bg"])
-        self.tree.tag_configure("missing", foreground=colors["missing_fg"])
+        # Mau nen dong theo SUC KHOE acc (Live/checkpoint/die/loi login/moi).
+        mau_acc.cau_hinh(self.tree, mode)
+        # Bang acc X/YouTube/TikTok dung tag rieng tung widget -> to lai khi doi giao dien.
+        for _ten in ("x_acc_tab", "yt_acc_tab", "tt_acc_tab"):
+            _tab = getattr(self, _ten, None)
+            _tree = getattr(_tab, "tree", None) if _tab is not None else None
+            if _tree is not None:
+                mau_acc.cau_hinh(_tree, mode)
 
         for menu in self._menus:
             menu.configure(
@@ -1627,6 +1734,9 @@ class App(ctk.CTk):
         self.after(300, self._ap_mo_cung_windows)
         # Tu lay ten + ngay sinh cho acc con thieu (nen, khong chan giao dien).
         self.after(2500, self._tu_lay_thong_tin)
+        # Follow + view video tung fanpage: xem lich (hop Thong ke view) moi phut, bat dau sau 20 giay.
+        if self.thong_ke_page is not None:
+            self.after(20000, self._hen_thong_ke_page)
         self.status_label = ctk.CTkLabel(bar, text="Sẵn sàng.", anchor="w")
         self.status_label.pack(side="left", padx=6, pady=4)
         self.progress = ctk.CTkProgressBar(bar, width=180, mode="indeterminate")
@@ -1770,7 +1880,9 @@ class App(ctk.CTk):
             "password": (account.password or "") if show
                         else ("•" * min(len(account.password), 10) or "—"),
             "fb_name": tt_module.ten_cua(account) or "—",
+            "avatar": "đã tải" if avatar_module.co_avatar(account.id) else "chưa tải",
             "dob": tt_module.ngay_sinh_cua(account) or "—",
+            "gender": tt_module.gioi_tinh_cua(account) or "—",
             "mail": account.recovery_mail or "—",
             "twofa": "có" if account.twofa else "—",
             "cookie": f"{cookie_count}" if cookie_count else "—",
@@ -1824,17 +1936,15 @@ class App(ctk.CTk):
         return " · ".join(p for p in (identity.timezone, language) if p)
 
     def _row_tags(self, account: Account, index: int = 0) -> tuple:
-        """Mau nen noi len trang thai dang nhap cookie.
+        """Mau nen dong theo SUC KHOE acc (xem ui/mau_acc + core/trang_thai).
 
-        Xanh la = da dang nhap bang cookie thanh cong. Trang = chua chay.
-        Dong dang mo trinh duyet uu tien mau xanh duong de con phan biet.
+        Xanh la = Live / da dang nhap cookie · Do = checkpoint / die / vo hieu hoa ·
+        Vang nhat = loi chua dang nhap duoc · Trang = acc moi chua lam gi. Acc dang
+        mo trinh duyet van uu tien mau xanh duong.
         """
         installed = self.manager.is_installed(account)
-        if installed and self.manager.is_running(account):
-            return ("running",)
-        if account.cookie_ok:
-            return ("logged",)
-        return () if installed else ("missing",)
+        running = installed and self.manager.is_running(account)
+        return mau_acc.tags(account, installed=installed, running=running)
 
     @staticmethod
     def _cookie_count(account: Account) -> int:
@@ -2510,7 +2620,11 @@ class App(ctk.CTk):
     #: Mo-dun can NHAP THAM SO / co luong rieng -> uy quyen cho lenh/tab UI da co (thu thap tham so
     #: roi moi goi_modun). Khong co trong day -> chay thang tren acc dang chon (co hoi xac nhan).
     def _uy_quyen_modun(self) -> dict:
-        tab = self.tabs.set
+        def tab(ten: str) -> None:
+            try:
+                self.tabs.set(ten)       # tab bi an (Nhắn tin AI / Tạo fanpage) -> bo qua
+            except Exception:            # noqa: BLE001
+                pass
         return {
             "dang_nhap_cookie": self.relogin_cookie, "dang_nhap_web": self.login_web_selected,
             "tao_profile": self.create_profiles, "check_tuong": self.check_walls,
@@ -2537,7 +2651,7 @@ class App(ctk.CTk):
             # mat hop thoai hoi/xac nhan cua lenh chuot phai tuong ung (md14 bat, 08/10).
             "lay_cookie": self.save_cookie_from_profile,
             "lay_thong_tin": self.lay_thong_tin_selected,
-            "lay_token": self.lay_token_selected,
+            "lay_token": self.lay_token_selected, "xoa_profile": self.delete_profiles,
         }
 
     def mo_tab_tuong_tac(self, con: str = TT_CON_FB) -> None:
@@ -2625,9 +2739,39 @@ class App(ctk.CTk):
                 self.tree.item(account.id, tags=self._row_tags(account, index))
                 self.tree.set(account.id, "running",
                               "▶" if self.manager.is_installed(account) and self.manager.is_running(account) else "")
+        try:
+            self._tu_thong_tin_khi_mo()
+        except Exception:  # noqa: BLE001 — viec phu, khong duoc lam chet nhip giao dien
+            pass
         self._tu_xep_cua_so()
         self._tu_an_cua_so()           # SAU khi xep: vi tri "cu" de tra ve = vi tri da xep
+        self._giu_cua_so_duc()         # chong phan mem ngoai ep cua so trong suot (alpha < 255)
         self._schedule_running_check()
+
+    def _giu_cua_so_duc(self) -> None:
+        # Tool KHONG tu dat do trong suot. Neu mot tien ich ngoai (phim tat chinh
+        # trong suot...) ep WS_EX_LAYERED alpha < 255 len cua so chinh -> tra ve duc 100%.
+        if sys.platform != "win32":
+            return
+        try:
+            import ctypes
+            u = ctypes.windll.user32
+            hwnd = u.GetAncestor(self.winfo_id(), 2)  # GA_ROOT
+            if not hwnd:
+                return
+            ex = u.GetWindowLongW(hwnd, -20)           # GWL_EXSTYLE
+            if not (ex & 0x00080000):                  # WS_EX_LAYERED
+                return
+            key = ctypes.c_uint(0)
+            alpha = ctypes.c_ubyte(0)
+            flags = ctypes.c_uint(0)
+            if u.GetLayeredWindowAttributes(hwnd, ctypes.byref(key),
+                                            ctypes.byref(alpha), ctypes.byref(flags)):
+                # chi can thiep khi dang bi lam mo bang alpha
+                if (flags.value & 0x2) and alpha.value < 255:   # LWA_ALPHA
+                    u.SetLayeredWindowAttributes(hwnd, 0, 255, 0x2)
+        except Exception:
+            pass
 
     def _goc_profile(self) -> list:
         """Thu muc profile cua ca 3 kho acc (Facebook / X / YouTube) de loc firefox CUA TOOL."""
@@ -2900,6 +3044,22 @@ class App(ctk.CTk):
         nhan = "ĐÃ bật" if gia_tri == store_module.PRO_BAT else "CHƯA bật"
         self.set_status(f"Đã đánh dấu {len(selected)} acc: chuyên nghiệp {nhan}.")
 
+    def set_gender(self, gia_tri: str) -> None:
+        """Dat cot "Gioi tinh" (Nam / Nữ / Khác, hoac rong = xoa) cho cac acc dang chon."""
+        selected = self._require_selection()
+        if not selected:
+            return
+        changed = 0
+        for account in selected:
+            if tt_module.dat_gioi_tinh(account, gia_tri):
+                changed += 1
+        self.store.save()
+        self.refresh()
+        nhan = tt_module.chuan_gioi_tinh(gia_tri) or "— (xoá)"
+        self.set_status(
+            f"Đã đặt giới tính '{nhan}' cho {changed} acc." if changed
+            else "Không có gì thay đổi (giới tính vẫn như cũ).")
+
     def clear_cookie_field(self) -> None:
         """Xoa cookie da luu trong acc (khong dung toi profile tren dia)."""
         selected = self._require_selection()
@@ -2957,10 +3117,11 @@ class App(ctk.CTk):
         if not result:
             return
         text, separator, fields, group, ua_loai = result
+        truoc = {a.id for a in self.store.accounts}
         added, errors = self.store.import_lines(
             text, separator, fields=fields, group=group, ua_loai=ua_loai)
-        self.refresh()
-        into = f" vào nhóm “{group}”" if group else ""
+        self._hien_acc_moi(group, [a.id for a in self.store.accounts if a.id not in truoc])
+        into =f" vào nhóm “{group}”" if group else ""
         ua_note = f" (gán UA {', '.join(ua_loai)})" if ua_loai else ""
         summary = f"Đã thêm {added} acc{into}{ua_note}."
         if errors:
@@ -2968,6 +3129,19 @@ class App(ctk.CTk):
             if len(errors) > 15:
                 summary += f"\n... và {len(errors) - 15} dòng nữa."
         messagebox.showinfo("Nhập hàng loạt", summary, parent=self)
+
+    def _hien_acc_moi(self, group: str, ids: list) -> None:
+        """Nhap xong: nhay toi DUNG nhom vua them (bo o tim + loc trang thai de acc moi khong bi an),
+        chon cac acc moi va cuon toi dong dau. Khong ghi nhom -> 'Tat ca nhom'."""
+        self.search_entry.delete(0, "end")
+        self.status_filter.set("Tất cả trạng thái")
+        self.group_filter.set(group if group and group in self.store.groups() else "Tất cả nhóm")
+        self.refresh()
+        moi = [i for i in ids if self.tree.exists(i)]
+        if moi:
+            self.tree.selection_set(moi)
+            self.tree.see(moi[0])
+            self.tree.focus(moi[0])
 
     def bulk_update(self) -> None:
         """Sua custom: dan danh sach, khop theo Uid, THAY cac cot da chon.
@@ -3033,6 +3207,29 @@ class App(ctk.CTk):
         self.goi_modun("tao_profile", pending, so_luong=workers,
                        done_message=f"Đã tạo xong {len(pending)} profile.")
 
+    def delete_profiles(self) -> None:
+        """Xoa THU MUC profile cua acc dang chon, GIU acc trong bang (khac "Xoa acc")."""
+        selected = self._require_selection()
+        if not selected:
+            return
+        co = [a for a in selected if self.manager.is_installed(a)
+              or os.path.isdir(self.manager.account_dir(a))]
+        if not co:
+            messagebox.showinfo("Xoá profile", "Các acc đã chọn chưa có profile.", parent=self)
+            return
+        dang_mo = [a for a in co if self.manager.is_running(a)]
+        ten = ", ".join(a.id for a in co[:6]) + (f" … (+{len(co) - 6})" if len(co) > 6 else "")
+        if not messagebox.askyesno(
+            "Xoá profile",
+            f"Xoá THƯ MỤC PROFILE của {len(co)} acc?" + chr(10) + ten + chr(10) * 2
+            + "Acc vẫn GIỮ trong bảng (cookie, mật khẩu, 2FA, proxy còn nguyên). Phiên đăng nhập trong "
+            "profile sẽ mất — lần mở sau tool tự tạo profile mới, cần đăng nhập lại."
+            + (chr(10) * 2 + f"{len(dang_mo)} acc đang mở trình duyệt sẽ bị đóng." if dang_mo else ""),
+            parent=self, icon="warning",
+        ):
+            return
+        self.goi_modun("xoa_profile", co, done_message=f"Đã xoá profile {len(co)} acc.")
+
     def open_profiles(self) -> None:
         selected = self._require_selection()
         if not selected:
@@ -3043,7 +3240,6 @@ class App(ctk.CTk):
         # profile thì tự tạo (tu_tao_profile). Nghiệp vụ ở mô-đun core/modun/mo_profile (ADR-028).
         self.goi_modun("mo_profile", selected, done_message=f"Đã mở {len(selected)} profile.",
                        tu_tao_profile=True, url=url)
-        self._tai_avatar_nen(selected)          # tự tải avatar acc Facebook -> thư mục avatar/
 
     def _tai_avatar_nen(self, accs) -> None:
         """Tải avatar các acc Facebook ở luồng nền (tên file = id acc)."""
@@ -3056,12 +3252,24 @@ class App(ctk.CTk):
                 from core import avatar
                 kq = avatar.tai_nhieu(self.manager, accs, workers=self._so_luong(),
                                       log=lambda m: self._post(lambda t=m: self.set_status(t)))
+                # Ve lai bang de cot "Avatar" doi "chua tai" -> "da tai".
+                self._post(self.refresh)
                 self._post(lambda: self.set_status(
                     f"Avatar: đã tải {kq['ok']}/{kq['tong']} acc vào thư mục avatar/"))
             except Exception as exc:  # noqa: BLE001
                 self._post(lambda e=exc: self.set_status(f"Tải avatar lỗi: {e}"))
 
         threading.Thread(target=work, daemon=True, name="tai_avatar").start()
+
+    def tai_avatar_selected(self) -> None:
+        """Chuot phai: TAI AVATAR cho acc dang chon (ten file = id acc) -> cot "Avatar" = đã tải.
+
+        Dung cookie cua acc (khong mo trinh duyet). Acc da co avatar thi bo qua (khong tai lai).
+        """
+        selected = self._require_selection()
+        if not selected:
+            return
+        self._tai_avatar_nen(selected)
 
     def login_web_selected(self) -> None:
         """Đăng nhập web bằng id|pass|2fa (chuột phải) cho các acc đã chọn.
@@ -3425,6 +3633,117 @@ class App(ctk.CTk):
         # Mang thuan, khong dung profile -> accs=None: khong khoa acc.
         self.goi_modun("check_proxy", targets, khoa=False, tieu_de="Kết quả test proxy")
 
+    # ---- thong ke follow + view video fanpage -------------------------
+    def _pages_thong_ke(self, job_ids=None) -> list:
+        """[(page_id, [acc_id...])] cua cac trang fanpage/dat lich Facebook (khong trung page)."""
+        out, da = [], set()
+        for job in list(getattr(self.autoup, "jobs", []) or []):
+            cfg = job.config
+            if getattr(cfg, "is_group", False):
+                continue
+            if job_ids is not None and job.job_id not in job_ids:
+                continue
+            pid = str(getattr(cfg, "page_id", "") or "").strip().strip("/").split("/")[-1]
+            if not pid or pid in da:
+                continue
+            da.add(pid)
+            accs = list(getattr(cfg, "account_ids", None) or [])
+            if not accs and getattr(cfg, "account_id", ""):
+                accs = [cfg.account_id]
+            out.append((pid, accs))
+        return out
+
+    def _hen_thong_ke_page(self) -> None:
+        """Moi phut xem toi gio tu cap nhat follow/view chua (lich dat trong hop Thong ke view)."""
+        from core import page_thong_ke as _ptk
+        from datetime import datetime
+        if self.thong_ke_page is None:      # tinh nang da tat -> khong hen lai
+            return
+        try:
+            gio = _ptk.tach_gio(getattr(self.settings, "thong_ke_gio", ""))
+            lan_cuoi = None
+            if getattr(self.settings, "thong_ke_lan_cuoi", ""):
+                try:
+                    lan_cuoi = datetime.fromisoformat(self.settings.thong_ke_lan_cuoi)
+                except ValueError:
+                    lan_cuoi = None
+            now = datetime.now()
+            if not self._dang_cap_nhat_tk and _ptk.den_luot(now, gio, lan_cuoi):
+                self.settings.thong_ke_lan_cuoi = now.isoformat(timespec="seconds")
+                try:
+                    self.settings.save()
+                except Exception:  # noqa: BLE001
+                    pass
+                self.cap_nhat_thong_ke_page()
+        except Exception:  # noqa: BLE001 - lich hong khong duoc lam chet vong lap giao dien
+            pass
+        self.after(60 * 1000, self._hen_thong_ke_page)
+
+    def cap_nhat_thong_ke_page(self, job_ids=None, bao: bool = False, so_ngay: int = 0) -> None:
+        """Cap nhat follow + view video (luong nen). Token chet / chua co -> tu lay token moi."""
+        if self.thong_ke_page is None:      # tinh nang da tat -> khong lay token, khong goi Graph
+            return
+        if self._dang_cap_nhat_tk:
+            if bao:
+                self.set_status("Đang cập nhật thống kê page, chờ lượt này xong.")
+            return
+        pages = self._pages_thong_ke(job_ids)
+        if not pages:
+            return
+        self._dang_cap_nhat_tk = True
+        from core import page_thong_ke as _ptk
+        so_luong_chay = self._so_luong()     # o "Luong" tab Quan ly acc (chot o luong chinh)
+
+        def dang_ban(acc) -> bool:
+            try:
+                return bool(self.manager.is_running(acc)) or acc.id in self._busy_accs
+            except Exception:  # noqa: BLE001
+                return True
+
+        def work():
+            try:
+                kq = _ptk.cap_nhat(pages, self.manager, self.store, self.thong_ke_page,
+                                   log=lambda m: self._post(lambda: self.set_status(m[:160])),
+                                   dang_ban=dang_ban,
+                                   so_ngay=max(int(so_ngay or 0), _ptk.SO_NGAY_MAC_DINH),
+                                   so_luong=so_luong_chay)
+                ok = sum(1 for v in kq.values() if v == "ok")
+                if bao:
+                    self._post(lambda: self.set_status(
+                        f"Thống kê page: cập nhật {ok}/{len(kq)} page."))
+            except Exception as exc:  # noqa: BLE001
+                self._post(lambda: self.set_status(f"Thống kê page lỗi: {exc}"[:160]))
+            finally:
+                self._dang_cap_nhat_tk = False
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def chan_doan_selected(self) -> None:
+        """Kiem tung khau (proxy, mang, cau hinh profile) cua MOT acc ngay tren may nay roi noi khau
+        nao hong — dung khi cung proxy may khac vao duoc ma may nay trinh duyet trang."""
+        selected = self._require_selection(single=True)
+        if not selected:
+            return
+        acc = selected[0]
+        from core import chan_doan
+        from ui.chan_doan_dialog import ChanDoanDialog
+        dlg = ChanDoanDialog(self, f"Chẩn đoán — {acc.id}")
+
+        def work():
+            try:
+                text = chan_doan.chan_doan(self.manager, acc)["bao_cao"]
+            except Exception as exc:  # noqa: BLE001
+                text = f"Chẩn đoán lỗi: {exc}"
+
+            def ve():
+                try:
+                    dlg.dat_chu(text)
+                except Exception:  # noqa: BLE001 - hop da dong
+                    pass
+            self._post(ve)
+
+        threading.Thread(target=work, daemon=True).start()
+
     def edit_cookie(self) -> None:
         selected = self._require_selection(single=True)
         if not selected:
@@ -3482,35 +3801,159 @@ class App(ctk.CTk):
                        tieu_de="Lấy token", tu_tao_profile=True, lam_moi=True)
 
     def lay_thong_tin_selected(self) -> None:
-        """Chuot phai: lay TEN + NGAY SINH cho acc dang chon (mo-dun "lay_thong_tin").
+        """Chuot phai: lay THONG TIN ACC (ten + avatar + ngay sinh + gioi tinh) — mo-dun "lay_thong_tin".
 
-        Ten lay bang cookie nen nhanh; ngay sinh phai MO TRINH DUYET tung acc (chi Trung tam
-        tai khoan moi hien) -> hoi truoc cho nguoi dung biet se mo bao nhieu browser.
+        Ten + avatar lay bang cookie qua proxy cua acc (nhanh); ngay sinh + gioi tinh phai MO
+        TRINH DUYET tung acc -> hoi truoc cho nguoi dung biet se mo bao nhieu browser.
         """
         selected = self._require_selection()
         if not selected:
             return
-        thieu_ns = tt_module.thieu_ngay_sinh(selected)
+        thieu = tt_module.thieu_ho_so(selected)
         lay_ns = True
-        if thieu_ns:
+        if thieu:
             tra_loi = messagebox.askyesnocancel(
-                "Lấy tên + ngày sinh",
-                "Tên lấy bằng cookie (nhanh, không mở trình duyệt)."
+                "Lấy thông tin acc",
+                "Tên + avatar lấy bằng cookie qua proxy của acc (nhanh, không mở trình duyệt)."
                 + chr(10) * 2
-                + f"Ngày sinh thì phải MỞ TRÌNH DUYỆT lần lượt {len(thieu_ns)} acc "
-                  f"(mỗi acc khoảng 30-60 giây) vì Facebook chỉ hiện ngày sinh "
-                  f"trong Trung tâm tài khoản."
-                + chr(10) * 2 + "Lấy cả ngày sinh?" + chr(10) * 2
-                + "• Có — lấy tên và ngày sinh" + chr(10)
-                + "• Không — chỉ lấy tên",
+                + f"Ngày sinh + giới tính thì phải MỞ TRÌNH DUYỆT lần lượt {len(thieu)} acc "
+                  f"(mỗi acc khoảng 30-60 giây) vì Facebook chỉ hiện trong trang hồ sơ."
+                + chr(10) * 2 + "Lấy cả ngày sinh + giới tính?" + chr(10) * 2
+                + "• Có — lấy đủ 4 thứ" + chr(10)
+                + "• Không — chỉ lấy tên + avatar",
                 parent=self)
             if tra_loi is None:
                 return
             lay_ns = bool(tra_loi)
         self.goi_modun("lay_thong_tin", selected,
-                       done_message="Đã lấy tên + ngày sinh.",
-                       tieu_de="Lấy tên + ngày sinh", tu_tao_profile=False,
-                       ngay_sinh=lay_ns, lam_moi=True)
+                       done_message="Đã lấy thông tin acc.",
+                       tieu_de="Lấy thông tin acc", tu_tao_profile=False,
+                       ngay_sinh=lay_ns, avatar=True, lam_moi=False)
+
+    # ---- TU DONG lay thong tin khi trinh duyet cua acc mo len (27/11) ----------------------
+    def _tu_thong_tin_khi_mo(self) -> None:
+        """Goi moi nhip _running_check. Acc vua MO trinh duyet ma con thieu ten/avatar -> lay
+        ngay bang cookie qua proxy cua acc (khong dung toi trinh duyet dang chay). Acc con thieu
+        ngay sinh/gioi tinh -> doi trinh duyet do DONG roi moi mo rieng ~30 giay de doc (khong
+        chen ngang viec dang bai / nguoi dung dang thao tac)."""
+        if not bool(getattr(self.settings, "tu_lay_thong_tin", True)):
+            return
+        nay = {}
+        for a in list(self.store.accounts):
+            try:
+                if self.manager.is_installed(a) and self.manager.is_running(a):
+                    nay[str(a.id)] = a
+            except Exception:  # noqa: BLE001
+                continue
+        truoc = getattr(self, "_tt_chay", {})
+        self._tt_chay = nay
+        da_http = self.__dict__.setdefault("_tt_da_http", set())
+        da_ho_so = self.__dict__.setdefault("_tt_da_ho_so", set())
+        from core import avatar as _av
+        from core.modun import lay_thong_tin as _ltt
+
+        moi_mo = [a for i, a in nay.items() if i not in truoc and i not in da_http
+                  and tt_module.co_c_user(a.cookie or "")
+                  and (not tt_module.ten_cua(a) or not _av.co_avatar(i))]
+        if moi_mo:
+            da_http.update(str(a.id) for a in moi_mo)
+            self._tt_chay_modun(moi_mo, ngay_sinh=False)
+        vua_dong = [a for i, a in truoc.items() if i not in nay and i not in da_ho_so
+                    and tt_module.co_c_user(a.cookie or "")
+                    and tt_module.thieu_ho_so([a]) and _ltt.so_lan_thu(a) < _ltt.THU_TOI_DA]
+        if vua_dong:
+            da_ho_so.update(str(a.id) for a in vua_dong)
+            self._tt_xep_ho_so(vua_dong)
+
+    def _tt_chay_modun(self, accs, **tham_so):
+        """Chay mo-dun lay_thong_tin o luong nen (khong khoa acc, khong thanh tien trinh)."""
+        from core import modun as modun_module
+        from core.modun import tat_ca as modun_tat_ca
+
+        def work():
+            modun_tat_ca.nap()
+            return modun_module.chay("lay_thong_tin", modun_module.ngu_canh_tu(self), accs,
+                                     lam_moi=False, **tham_so)
+
+        def xong(kq) -> None:
+            self.refresh()
+            if kq is not None and getattr(kq, "ghi_chu", ""):
+                self.set_status("Tự động: " + kq.ghi_chu)
+
+        self._chay_nen_lay_thong_tin(work, xong)
+
+    def _tt_xep_ho_so(self, accs) -> None:
+        """Xep acc vao hang cho doc ngay sinh + gioi tinh; MOT luong lam lan luot tung acc."""
+        import threading
+        hang = self.__dict__.setdefault("_tt_hang", [])
+        hang.extend(accs)
+        if getattr(self, "_tt_dang_lam", False):
+            return
+        self._tt_dang_lam = True
+
+        def chay():
+            try:
+                while hang:
+                    acc = hang.pop(0)
+                    try:
+                        self._tt_ho_so_mot(acc)
+                    except Exception as exc:  # noqa: BLE001
+                        self._post(lambda e=exc: self.set_status(f"Tự lấy thông tin acc: lỗi {e}"))
+            finally:
+                self._tt_dang_lam = False
+
+        threading.Thread(target=chay, daemon=True, name="tu-thong-tin-acc").start()
+
+    def _tt_ho_so_mot(self, acc) -> None:
+        """Mo trinh duyet MOT acc doc ngay sinh + gioi tinh. Acc dang ban / dang mo / job dang
+        giu -> BO QUA (lan dong trinh duyet sau cua phien khac se thu lai)."""
+        import time as _time
+        from core import modun as modun_module
+        from core.modun import tat_ca as modun_tat_ca
+        i = str(acc.id)
+        _time.sleep(3)                                  # cho tac vu vua dong trinh duyet don dep xong
+        khoa = []
+        for ql in (getattr(self, "autoup", None), getattr(self, "autoup_x", None)):
+            try:
+                k = ql._acc_lock(i)
+                if not k.acquire(blocking=False):
+                    for d in khoa:
+                        d.release()
+                    # job dang dung acc nay -> lan dong trinh duyet sau thu lai
+                    self.__dict__.setdefault("_tt_da_ho_so", set()).discard(i)
+                    return
+                khoa.append(k)
+            except Exception:  # noqa: BLE001
+                pass
+        tk = object()
+        with self._busy_lock:
+            ban = i in self._busy_accs
+            if not ban:
+                self._busy_accs.add(i)
+                self._busy_info[i] = {"ten": "tự lấy thông tin acc", "luc": _time.time(), "tk": tk}
+        da_lam = False
+        try:
+            if ban or self.manager.is_running(acc):
+                return
+            da_lam = True
+            modun_tat_ca.nap()
+            kq = modun_module.chay("lay_thong_tin", modun_module.ngu_canh_tu(self), [acc],
+                                   ngay_sinh=True, avatar=True, lam_moi=False, tu_dong=True)
+            self._post(self.refresh)
+            if getattr(kq, "ghi_chu", ""):
+                self._post(lambda t=kq.ghi_chu: self.set_status(f"Tự động ({i}): {t}"))
+        finally:
+            if not ban:
+                with self._busy_lock:
+                    if (self._busy_info.get(i) or {}).get("tk") is tk:
+                        self._busy_info.pop(i, None)
+                        self._busy_accs.discard(i)
+            for d in khoa:
+                d.release()
+            # Da lam: trinh duyet minh vua mo/dong khong duoc tinh la "vua dong" lan nua.
+            # Chua lam (acc ban / dang mo): bo dau de lan dong trinh duyet sau thu lai.
+            dau = self.__dict__.setdefault("_tt_da_ho_so", set())
+            (dau.add if da_lam else dau.discard)(i)
 
     def _tu_lay_thong_tin(self) -> None:
         """Mo tool len thi tu dien hai cot Ten + Ngay sinh cho acc CON THIEU.
@@ -3531,7 +3974,7 @@ class App(ctk.CTk):
         # tu nhay ra (nguoi dung bao 07/10). Muon tu lay thi tich o trong Cai dat, hoac bam
         # chuot phai acc > "Lay ten + ngay sinh". Ten acc VAN tu lay (HTTP, khong mo gi).
         ranh = []
-        can_ns = (tt_module.thieu_ngay_sinh(accs)
+        can_ns = (tt_module.thieu_ho_so(accs)
                   if bool(getattr(self.settings, "tu_lay_ngay_sinh", False)) else [])
         for a in can_ns:
             try:
@@ -3561,7 +4004,7 @@ class App(ctk.CTk):
                 self._post(self.refresh)
             if ranh:
                 cuoi = modun_module.chay("lay_thong_tin", nc, ranh,
-                                         ngay_sinh=True, lam_moi=False,
+                                         ngay_sinh=True, lam_moi=False, tu_dong=True,
                                          toi_da_ngay_sinh=tran)
             return cuoi
 
@@ -3591,6 +4034,14 @@ class App(ctk.CTk):
 
         threading.Thread(target=chay, daemon=True,
                          name="lay-thong-tin-acc").start()
+
+    def open_passkeys(self) -> None:
+        """Hop quan ly passkey luu theo profile cua MOT acc."""
+        chon = self._require_selection(single=True)
+        if not chon:
+            return
+        from ui.passkey_dialog import PasskeyDialog
+        PasskeyDialog(self, self.manager, self.store, chon[0])
 
     def save_cookie_from_profile(self) -> None:
         """Lay cookie dang song trong profile ghi nguoc vao acc (mo-dun "lay_cookie").
@@ -3663,6 +4114,34 @@ class App(ctk.CTk):
         self.clipboard_clear()
         self.clipboard_append("\n".join(values))
         self.set_status(f"Đã copy {field} của {len(values)} acc.")
+
+    def _copy_combo(self, template: str, nhan: str = "") -> None:
+        """Copy nhieu truong gep theo mau (moi acc mot dong). Dung {id}|{password}|..."""
+        selected = self._selected_accounts()
+        if not selected:
+            return
+        lines = [self._render_template(template, a) for a in selected]
+        self.clipboard_clear()
+        self.clipboard_append("\n".join(lines))
+        self.set_status(f"Đã copy {nhan or 'gộp'} của {len(lines)} acc.")
+
+    def copy_proxy(self) -> None:
+        """Copy proxy dang host:port:user:pass (giong luc dan vao). Acc khong proxy -> dong rong."""
+        selected = self._selected_accounts()
+        if not selected:
+            return
+        lines = []
+        for account in selected:
+            proxy = account.get_proxy()
+            if not proxy.enabled:
+                lines.append("")
+            elif proxy.username or proxy.password:
+                lines.append(f"{proxy.host}:{proxy.port}:{proxy.username}:{proxy.password}")
+            else:
+                lines.append(f"{proxy.host}:{proxy.port}")
+        self.clipboard_clear()
+        self.clipboard_append("\n".join(lines))
+        self.set_status(f"Đã copy proxy của {len(lines)} acc.")
 
     def install_extension(self) -> None:
         """Cài file .xpi đã ký vào profile của các acc đã chọn."""

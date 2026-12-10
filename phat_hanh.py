@@ -37,7 +37,8 @@ GOC = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, GOC)
 
 from core.phien_ban import (KHO_GITHUB, PHIEN_BAN, TEN_EXE, TEN_MO_TA,
-                            TEN_FILE_PHIEN_BAN, TEN_TEP_PHAT_HANH, TEN_UPDATER)
+                            TEN_FILE_PHIEN_BAN, TEN_TEP_PHAT_HANH, TEN_UPDATER,
+                            TEN_TEP_PHAT_HANH_CU)
 import urllib.parse
 
 API = "https://api.github.com"
@@ -143,7 +144,7 @@ def cac_ban_da_phat_hanh(token=""):
                 ds = json.loads(r.read().decode("utf-8"))
     except Exception:  # noqa: BLE001
         return []
-    ten_exe = {TEN_TEP_PHAT_HANH, TEN_EXE}
+    ten_exe = {TEN_TEP_PHAT_HANH, TEN_EXE, *TEN_TEP_PHAT_HANH_CU}
     return [(str(d.get("tag_name") or ""), str(d.get("published_at") or "")[:10],
              any(a.get("name") in ten_exe for a in (d.get("assets") or [])))
             for d in (ds or []) if d.get("tag_name")]
@@ -280,6 +281,12 @@ def main(argv=None):
     print("⬆️ Đang đẩy %s (%.1f MB)... có thể mất vài phút."
           % (TEN_EXE, co_lon / 1048576.0))
     day_tep(token, rel, exe, TEN_TEP_PHAT_HANH)
+    # Ban sao TEN CU cho bo cap nhat cu (may <= 1.5.1 chi biet "LVC.Manager.Profile.exe").
+    # Cung noi dung -> sha256 trong capnhat.json van khop.
+    for ten_cu in TEN_TEP_PHAT_HANH_CU:
+        print("⬆️ Đang đẩy bản sao tên cũ %s (cho máy còn bộ cập nhật cũ)..." % ten_cu)
+        rel = tim_release(token, tag) or rel
+        day_tep(token, rel, exe, ten_cu)
 
     # capnhat.json (~200 byte) LUON day: bo cap nhat dung no kiem sha256 sau khi tai.
     # Bo cap nhat (~10 MB) chi day khi --du hoac khi ban nay chua co no (ban dau tien).

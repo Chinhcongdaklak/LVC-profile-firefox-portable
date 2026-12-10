@@ -29,7 +29,7 @@ def _safe(name: str) -> str:
 
 def download_video(url: str, dest_dir: str, cookiefile: str = "",
                    on_status: Optional[Callable[[str], None]] = None,
-                   base: str = "") -> str:
+                   base: str = "", proxy=None) -> str:
     """Tai mot video ve ``dest_dir``. Tra ve duong dan file. Loi thi nem DownloadError.
 
     ``cookiefile``: file cookie Netscape (video rieng tu/nhom kin can dang nhap).
@@ -72,6 +72,11 @@ def download_video(url: str, dest_dir: str, cookiefile: str = "",
     }
     if cookiefile and os.path.isfile(cookiefile):
         opts["cookiefile"] = cookiefile
+    # Dung cookie cua acc -> BAT BUOC di qua proxy cua acc do (khong lo IP may).
+    from . import proxy_acc
+    px_url = proxy_acc.url(proxy)
+    if px_url:
+        opts["proxy"] = px_url
 
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:

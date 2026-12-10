@@ -107,9 +107,9 @@ def _post(url: str, timeout: int = DEFAULT_TIMEOUT, **kwargs) -> dict:
         raise UploadError("Facebook trả về dữ liệu không đọc được.") from None
 
 
-def _get(url: str, params: dict, timeout: int = DEFAULT_TIMEOUT) -> dict:
+def _get(url: str, params: dict, timeout: int = DEFAULT_TIMEOUT, proxies=None) -> dict:
     try:
-        response = requests.get(url, params=params, timeout=timeout)
+        response = requests.get(url, params=params, timeout=timeout, proxies=proxies)
     except requests.RequestException as exc:
         raise UploadError(f"Không gọi được Facebook: {exc}") from exc
     if response.status_code >= 400:
@@ -122,14 +122,15 @@ def _get(url: str, params: dict, timeout: int = DEFAULT_TIMEOUT) -> dict:
 
 # ---------------------------------------------------------------- token / page
 
-def whoami(token: str) -> dict:
+def whoami(token: str, proxies=None) -> dict:
     """Token nay la cua ai. Dung de kiem tra token con song khong."""
     if not (token or "").strip():
         raise UploadError("Chưa nhập token.")
-    return _get(f"{GRAPH}/me", {"fields": "id,name", "access_token": token.strip()})
+    return _get(f"{GRAPH}/me", {"fields": "id,name", "access_token": token.strip()},
+                proxies=proxies)
 
 
-def list_pages(user_token: str) -> list[dict]:
+def list_pages(user_token: str, proxies=None) -> list[dict]:
     """Cac fanpage ma token nay quan ly, KEM token rieng cua tung page.
 
     Dan token nguoi dung vao day mot lan la lay duoc token cua moi page -- khong
@@ -140,7 +141,7 @@ def list_pages(user_token: str) -> list[dict]:
         raise UploadError("Chưa nhập token.")
     data = _get(f"{GRAPH}/me/accounts",
                 {"fields": "id,name,access_token", "limit": 200,
-                 "access_token": user_token.strip()})
+                 "access_token": user_token.strip()}, proxies=proxies)
     pages = []
     for item in data.get("data") or []:
         if item.get("id") and item.get("access_token"):
@@ -166,10 +167,13 @@ def upload_video(
     description: str = "",
     title: str = "",
     progress: Optional[Callable[[int, int], None]] = None,
+    proxies: Optional[dict] = None,
 ) -> str:
     """Dua mot video len fanpage. Tra ve id video. Hong thi nem UploadError.
 
     ``progress(da_gui, tong)`` duoc goi trong luc day de bao tien do.
+    ``proxies``: proxy cua ACC so huu token (core.proxy_acc.cua_acc) -- token cua acc phai di
+    qua proxy cua acc do, khong di bang IP may.
     """
     if not (page_id or "").strip():
         raise UploadError("Chưa chọn fanpage.")
@@ -182,11 +186,12 @@ def upload_video(
         raise UploadError(f"File rỗng: {os.path.basename(path)}")
 
     if size <= CHUNKED_THRESHOLD:
-        return _upload_one_shot(page_id, token, path, description, title, size, progress)
-    return _upload_chunked(page_id, token, path, description, title, size, progress)
+        return _upload_one_shot(page_id, token, path, description, title, size, progress, proxies)
+    return _upload_chunked(page_id, token, path, description, title, size, progress, proxies)
 
 
-def _upload_one_shot(page_id, token, path, description, title, size, progress) -> str:
+def _upload_one_shot(page_id, token, path, description, title, size, progress,
+                     proxies=None) -> str:
     """Day ca file trong mot request. Chi dung cho file nho."""
     data = {"access_token": token, "description": description}
     if title:
@@ -194,7 +199,7 @@ def _upload_one_shot(page_id, token, path, description, title, size, progress) -
     with open(path, "rb") as fh:
         files = {"source": (os.path.basename(path), fh, "video/mp4")}
         result = _post(f"{GRAPH_VIDEO}/{page_id}/videos", timeout=UPLOAD_TIMEOUT,
-                       data=data, files=files)
+                       data=data, files=files, proxies=proxies)
     if progress:
         progress(size, size)
     video_id = result.get("id")
@@ -203,7 +208,8 @@ def _upload_one_shot(page_id, token, path, description, title, size, progress) -
     return str(video_id)
 
 
-def _upload_chunked(page_id, token, path, description, title, size, progress) -> str:
+def _upload_chunked(page_id, token, path, description, title, size, progress,
+                    proxies=None) -> str:
     """Day theo khuc: bat dau -> gui tung khuc -> ket thuc.
 
     Facebook tu quyet dinh moi lan gui bao nhieu byte (start_offset/end_offset),
@@ -212,7 +218,7 @@ def _upload_chunked(page_id, token, path, description, title, size, progress) ->
     url = f"{GRAPH_VIDEO}/{page_id}/videos"
     start = _post(url, data={
         "access_token": token, "upload_phase": "start", "file_size": size,
-    })
+    }, proxies=proxies)
     session = start.get("upload_session_id")
     video_id = start.get("video_id")
     if not session:
@@ -232,20 +238,21 @@ def _upload_chunked(page_id, token, path, description, title, size, progress) ->
                     "upload_phase": "transfer",
                     "upload_session_id": session,
                     "start_offset": offset,
-                }, files={"video_file_chunk": (os.path.basename(path), chunk)})
+                }, files={"video_file_chunk": (os.path.basename(path), chunk)},
+                    proxies=proxies)
                 offset = int(answer.get("start_offset") or 0)
                 end = int(answer.get("end_offset") or offset)
                 if progress:
                     progress(min(offset, size), size)
     except UploadError:
-        _cancel_chunked(url, token, session)
+        _cancel_chunked(url, token, session, proxies)
         raise
 
     data = {"access_token": token, "upload_phase": "finish",
             "upload_session_id": session, "description": description}
     if title:
         data["title"] = title
-    finish = _post(url, timeout=UPLOAD_TIMEOUT, data=data)
+    finish = _post(url, timeout=UPLOAD_TIMEOUT, data=data, proxies=proxies)
     if not finish.get("success", True):
         raise UploadError("Facebook từ chối bước kết thúc tải lên.")
     if progress:
@@ -253,13 +260,13 @@ def _upload_chunked(page_id, token, path, description, title, size, progress) ->
     return str(video_id or finish.get("video_id") or "")
 
 
-def _cancel_chunked(url: str, token: str, session: str) -> None:
+def _cancel_chunked(url: str, token: str, session: str, proxies=None) -> None:
     """Bo phien tai do dang. Hong cung khong sao nen nuot loi."""
     try:
         requests.post(url, timeout=DEFAULT_TIMEOUT, data={
             "access_token": token, "upload_phase": "cancel",
             "upload_session_id": session,
-        })
+        }, proxies=proxies)
     except requests.RequestException:
         pass
 

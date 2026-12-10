@@ -32,6 +32,7 @@ from core.store import Account, AccountStore, STATUSES
 
 from core import x_import
 
+from . import mau_acc
 from .chon_nhanh import ChonNhanhCombo
 from .dialogs import (BaseDialog, CookieDialog, FieldEditDialog, GroupManagerDialog,
                       ProxyDialog, SimplePromptDialog)
@@ -512,9 +513,10 @@ class XAccTab(ctk.CTkFrame):
         """Hien ma TOTP hien tai ngay duoi o secret, lam moi moi giay."""
         if not self.winfo_exists():
             return
-        secret = ""
-        if self._detail_fields:
-            secret = self._detail_fields["gmail_2fa"].get().strip()
+        # Tab khong co o 2FA (vd TikTok: DETAIL_ROWS khong co "gmail_2fa") -> bo qua han.
+        if not self._detail_fields or "gmail_2fa" not in self._detail_fields:
+            return
+        secret = self._detail_fields["gmail_2fa"].get().strip()
         if secret:
             try:
                 self._detail_2fa.configure(
@@ -554,13 +556,15 @@ class XAccTab(ctk.CTkFrame):
         account.cookie = text("cookie")
         account.status = self._detail_status.get()
 
-        # 2FA Gmail nam trong extra, gon lai nhu edit_gmail_2fa.
+        # 2FA Gmail nam trong extra, gon lai nhu edit_gmail_2fa. Tab khong co o 2FA
+        # (vd TikTok) -> giu nguyen extra, khong dung toi.
         extra = dict(account.extra or {})
-        gon = x_import.gon_2fa(text("gmail_2fa")) if text("gmail_2fa") else ""
-        if gon:
-            extra["gmail_2fa"] = gon
-        else:
-            extra.pop("gmail_2fa", None)
+        if "gmail_2fa" in self._detail_fields:
+            gon = x_import.gon_2fa(text("gmail_2fa")) if text("gmail_2fa") else ""
+            if gon:
+                extra["gmail_2fa"] = gon
+            else:
+                extra.pop("gmail_2fa", None)
         account.extra = extra
 
         doi_proxy = proxy != account.get_proxy()
@@ -587,6 +591,7 @@ class XAccTab(ctk.CTkFrame):
         menu.add_command(label="🟢 Đăng nhập Google (lấy cookie X)",
                          command=self.login_google_selected)
         menu.add_command(label="🛡 Cài NordVPN + đăng nhập", command=self.cai_nordvpn)
+        menu.add_command(label="🔑 Passkey của acc (xem · xoá · xuất · nhập)", command=self.open_passkeys)
         menu.add_command(label="⏹ Đóng profile", command=self.close_profiles)
         menu.add_command(label="🧩 Tạo profile", command=self.create_profiles)
 
@@ -702,10 +707,18 @@ class XAccTab(ctk.CTkFrame):
             group="" if group == TAT_CA_NHOM else group,
             status="" if status == TAT_CA_TT else status,
         )
+        # Mau nen dong theo SUC KHOE acc (Live/checkpoint/die/loi login/moi) — tag
+        # rieng tung widget nen cau hinh lai moi lan ve de dung giao dien hien tai.
+        mode = getattr(self.app.settings, "appearance", "light")
+        mau_acc.cau_hinh(self.tree, mode)
         selected = set(self.tree.selection())
         self.tree.delete(*self.tree.get_children())
         for index, account in enumerate(self._rows, start=1):
-            self.tree.insert("", "end", iid=account.id, values=self.row_values(index, account))
+            installed = self.manager.is_installed(account)
+            running = installed and self.manager.is_running(account)
+            self.tree.insert("", "end", iid=account.id,
+                             values=self.row_values(index, account),
+                             tags=mau_acc.tags(account, installed=installed, running=running))
         for item in selected:
             if self.tree.exists(item):
                 self.tree.selection_add(item)
@@ -744,6 +757,14 @@ class XAccTab(ctk.CTkFrame):
     def selected(self) -> list[Account]:
         ids = set(self.tree.selection())
         return [a for a in self._rows if a.id in ids]
+
+    def open_passkeys(self) -> None:
+        """Hop quan ly passkey luu theo profile cua MOT acc."""
+        chon = self._require_selection(single=True)
+        if not chon:
+            return
+        from ui.passkey_dialog import PasskeyDialog
+        PasskeyDialog(self, self.manager, self.store, chon[0])
 
     def _require_selection(self, single: bool = False) -> list[Account]:
         chon = self.selected()

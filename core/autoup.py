@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import threading
 import unicodedata
@@ -284,6 +285,11 @@ def parse_group_id(text: str) -> str:
     return raw.split("/")[-1].split("?")[0]
 
 
+#: Kieu trang DANG THANG (khong qua Business Suite, dung o soan "Ban dang nghi gi?"):
+#: "page_tt" = len trang fanpage (acc chuyen sang quyen Page), "canhan" = len trang ca nhan acc.
+KIND_TRUC_TIEP = ("page_tt", "canhan")
+
+
 @dataclass
 class AutoUpConfig:
     enabled: bool = False
@@ -320,6 +326,8 @@ class AutoUpConfig:
     #: Trang DAT LICH: mui gio DONG HO TRINH DUYET cua acc dang bai. Rong = TU DONG
     #: (lay theo proxy cua acc; khong co thi dung dong ho may).
     mui_gio_acc: str = ""
+    #: Gan nhan AI vao bai -- chi dung cho trang dang THANG (KIND_TRUC_TIEP).
+    nhan_ai: bool = True
     #: Nhom se dang vao (khi target_kind = "group"). Nhan ca id lan link.
     group_id: str = ""
     #: Ten nhom do duoc (chi de nhin cho de).
@@ -350,6 +358,11 @@ class AutoUpConfig:
     schedule_mode: str = "list"
     #: Khoang cach giua hai bai khi chay kieu "delay".
     delay_minutes: int = 60
+    #: LECH GIO NGAU NHIEN (an mac dinh): kieu "list" (moc gio), moi moc dang lech
+    #: ngau nhien +/- ``gio_lech_phut`` phut quanh moc (vd moc 9:00, 2 phut -> 8:58..9:02,
+    #: moi ngay/moc roll mot lan, KHONG co dinh). Tat (mac dinh) -> dang dung moc.
+    gio_lech_bat: bool = False
+    gio_lech_phut: int = 2
     #: Mau TUONG TAC gan cho job: {ten, so_phut, so_like, so_video} hoac None. Co gan ->
     #: TRUOC khi dang bai, acc xem reel + like theo mau (KHONG dung delay cua tab).
     tuong_tac_mau: Optional[dict] = None
@@ -375,6 +388,8 @@ class AutoUpConfig:
             if self.group_name:
                 return f"{self.group_name} ({self.group_id})"
             return self.group_id or "(chưa nhập nhóm)"
+        if self.target_kind == "canhan":
+            return "Trang cá nhân của acc"
         if self.page_name:
             return f"{self.page_name} ({self.page_id})"
         return self.page_id or "(chưa nhập ID fanpage)"
@@ -382,6 +397,16 @@ class AutoUpConfig:
     @property
     def is_group(self) -> bool:
         return self.target_kind == "group"
+
+    @property
+    def is_truc_tiep(self) -> bool:
+        """Dang THANG len trang (khong qua Business Suite): "page_tt" fanpage, "canhan" acc ca nhan."""
+        return self.target_kind in KIND_TRUC_TIEP
+
+    @property
+    def is_canhan(self) -> bool:
+        """Dang thang len TRANG CA NHAN cua acc (khong can ID fanpage)."""
+        return self.target_kind == "canhan"
 
     @property
     def is_lich(self) -> bool:
@@ -494,6 +519,7 @@ class AutoUploader:
         self.config = AutoUpConfig()
         self.history: list = []
         self._fired: dict = {}          # "HH:MM" -> "YYYY-MM-DD" da chay
+        self._lech: dict = {}           # "YYYY-MM-DD|HH:MM" -> gio dang THUC te da roll (lech ngau nhien)
         self._lich_chay: Optional[dict] = None   # khung dat lich dang chay luot nay
         self._thieu_video_khoa: str = ""         # khung da bao "thieu video" roi
         self._chua_dang_khoa: str = ""           # khung da bao "chua dang duoc" roi
@@ -557,6 +583,7 @@ class AutoUploader:
         self.name = str(raw.get("name") or self.name)
         self.history = loc_nhat_ky_gan(list(raw.get("history") or []))[-500:]
         self._fired = dict(raw.get("fired") or {})
+        self._lech = dict(raw.get("lech") or {})
         # Mo tool sang ngay moi -> so cua trang dat lich lam lai tu dau.
         self._don_so_lich()
         self._last_run = str(raw.get("last_run") or "")
@@ -596,6 +623,7 @@ class AutoUploader:
             "config": self.config.to_dict(),
             "history": loc_nhat_ky_gan(self.history)[-500:],
             "fired": self._fired,
+            "lech": self._lech,
             "last_run": self._last_run,
             "stuck": self._stuck,
             "slot_fails": self._slot_fails,
@@ -713,17 +741,49 @@ class AutoUploader:
             except Exception as exc:                      # khong duoc chet ca vong lap
                 self.note(f"Lỗi vòng lặp: {exc}", ok=False)
 
+    def gio_dang_thuc_te(self, moc: str, now: Optional[datetime] = None) -> str:
+        """Gio dang THUC TE cua mot moc trong hom nay (lech ngau nhien neu bat).
+
+        Tat ``gio_lech_bat`` -> tra dung ``moc``. Bat -> roll MOT LAN mot gio ngau nhien
+        trong [moc - N, moc + N] phut (N = ``gio_lech_phut``), nho lai ca ngay (``_lech``)
+        de khong nhay moi nhip 20s. Vd moc 9:00, N=2 -> 8:58..9:02.
+        """
+        if not self.config.gio_lech_bat:
+            return moc
+        n = max(0, int(self.config.gio_lech_phut or 0))
+        if n <= 0:
+            return moc
+        now = now or datetime.now()
+        hom_nay = now.strftime("%Y-%m-%d")
+        key = f"{hom_nay}|{moc}"
+        da = self._lech.get(key)
+        if da:
+            return da
+        try:
+            h, m = (int(x) for x in moc.split(":", 1))
+        except (ValueError, TypeError):
+            return moc
+        goc = h * 60 + m
+        phut = min(1439, max(0, goc + random.randint(-n, n)))
+        thuc = f"{phut // 60:02d}:{phut % 60:02d}"
+        # Don cac ngay cu, chi giu hom nay.
+        self._lech = {k: v for k, v in self._lech.items() if k.startswith(hom_nay + "|")}
+        self._lech[key] = thuc
+        self.save()
+        return thuc
+
     def due_times(self, now: Optional[datetime] = None) -> list[str]:
         """Cac moc gio da toi trong hom nay ma chua chay.
 
-        Da toi = gio hien tai >= moc gio. Tool mo luc 9h ma moc 8h chua chay thi
+        Da toi = gio hien tai >= gio dang THUC TE cua moc (= moc, hoac moc +/- lech
+        ngau nhien neu bat ``gio_lech_bat``). Tool mo luc 9h ma moc 8h chua chay thi
         van chay bu -- de tat may mot lat khong mat luot dang.
         """
         now = now or datetime.now()
         hom_nay = now.strftime("%Y-%m-%d")
         bay_gio = now.strftime("%H:%M")
         return [t for t in sorted(self.config.times)
-                if t <= bay_gio and self._fired.get(t) != hom_nay]
+                if self.gio_dang_thuc_te(t, now) <= bay_gio and self._fired.get(t) != hom_nay]
 
     #: Dinh dang moc thoi gian ghi ra file (cho kieu "delay").
     STAMP = "%Y-%m-%d %H:%M:%S"
@@ -1786,7 +1846,7 @@ class AutoUploader:
         dung chon. Fanpage: qua Business Suite chi dang video.
         X: composer x.com nhan ca video / anh / bai chi chu -> cung "auto".
         """
-        if self.config.is_group or self.platform == "x":
+        if self.config.is_group or self.config.is_truc_tiep or self.platform == "x":
             return "auto"
         return "video"
 
@@ -1974,7 +2034,7 @@ class AutoUploader:
         Chi lam cho duong FANPAGE cua Facebook: dang NHOM khong co "tieu de" (chi co
         caption), con X thi composer khong lay ten file lam gi.
         """
-        if self.platform != "fb" or self.config.is_group:
+        if self.platform != "fb" or self.config.is_group or self.config.is_truc_tiep:
             return path
         return rut_gon_ten_video(path, TIEU_DE_TOI_DA_BYTE,
                                  log=lambda m: self.note(m, ok=True))
@@ -2565,7 +2625,8 @@ KHAM_ID = "__kham__"
 #: Ma cua TAB MAC DINH moi loai -- tab dau tien, luon co, khong xoa duoc.
 TAB_MAC_DINH = ""
 #: Ten tab mac dinh theo loai trang.
-TEN_TAB_MAC_DINH = {"page": "Công khai", "lich": "Đặt lịch", "group": "Nhóm"}
+TEN_TAB_MAC_DINH = {"page": "Công khai", "lich": "Đặt lịch", "group": "Nhóm",
+                    "page_tt": "Trực tiếp fanpage", "canhan": "Trực tiếp cá nhân"}
 
 
 def khoa_nhom(kind: str, tab_id: str) -> str:
@@ -2942,7 +3003,7 @@ class AutoUpManager:
         job = AutoUploader(self.data_dir, log=self._log, job_id=ma,
                            name=(name or f"Trang {ma}"), path=self.job_file(ma),
                            platform=self.platform)
-        job.config.target_kind = kind if kind in ("group", "lich") else "page"
+        job.config.target_kind = kind if kind in ("group", "lich") + KIND_TRUC_TIEP else "page"
         if job.config.is_lich:
             # Mac dinh trang dat lich: bat dau 9h, chay kieu "cach N phut" = 30 phut,
             # va dien san danh sach gio dat lich video (nguoi dung chot 2026-09-24).
@@ -3145,7 +3206,7 @@ class AutoUpManager:
 
     def _kham_that(self) -> None:
         job = next((j for j in self.jobs
-                    if j.config.enabled and j.config.target_kind != "group"
+                    if j.config.enabled and j.config.target_kind in ("page", "lich")
                     and j.accounts()), None)
         if job is None or self.canary is None:
             return

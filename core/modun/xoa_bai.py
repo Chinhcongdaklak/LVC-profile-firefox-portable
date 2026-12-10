@@ -24,7 +24,7 @@ def _khoa(d: dict) -> str:
     return f"{d.get('acc_id', '')}|{d.get('page_id', '')}"
 
 
-def _token_cua_acc(nc: NguCanh, acc_id: str, cache: dict, loi_token: dict,
+def _token_cua_acc_goc(nc: NguCanh, acc_id: str, cache: dict, loi_token: dict,
                    san_co: str = "") -> str:
     """Token để gọi Graph: ưu tiên token có sẵn; không thì TỰ LẤY từ cookie acc (derive_token), cache
     lại theo acc. Lấy không được -> ghi lý do vào ``loi_token`` và trả ""."""
@@ -51,6 +51,23 @@ def _token_cua_acc(nc: NguCanh, acc_id: str, cache: dict, loi_token: dict,
     return tok
 
 
+def _token_cua_acc(nc: NguCanh, acc_id: str, cache: dict, loi_token: dict,
+                   san_co: str = "") -> str:
+    """Nhu ``_token_cua_acc_goc`` + NHO token do la cua acc nao -> moi lenh Graph di qua proxy acc do."""
+    tok = _token_cua_acc_goc(nc, acc_id, cache, loi_token, san_co=san_co)
+    if tok:
+        try:
+            from core import proxy_acc
+            store = getattr(nc, "store", None)
+            acc = store.get(acc_id) if store is not None and hasattr(store, "get") else None
+            if acc is not None:
+                proxy_acc.dang_ky(acc)
+                proxy_acc.dang_ky_token(tok, acc)
+        except Exception:  # noqa: BLE001
+            pass
+    return tok
+
+
 def _cookie_acc(nc: NguCanh, acc) -> str:
     """Cookie cua acc: LAY THANG o bang Quan ly acc (account.cookie).
 
@@ -64,6 +81,7 @@ def _cookie_acc(nc: NguCanh, acc) -> str:
         acc = store.get(acc) if store is not None and hasattr(store, "get") else None
     if acc is None:
         return ""
+    fbxoabai.dang_ky_proxy(acc)
     ck = (getattr(acc, "cookie", "") or "").strip()
     if ck or mgr is None:
         return ck

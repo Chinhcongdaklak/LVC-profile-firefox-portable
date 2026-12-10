@@ -49,7 +49,10 @@ def phan_loai(final_url: str, html: str, status_code: int) -> tuple:
     st = int(status_code or 0)
 
     if "/checkpoint" in fin:
-        return CHECKPOINT, "bị đưa tới trang xác minh (checkpoint)"
+        from .trang_thai import ma_checkpoint
+        cp = ma_checkpoint(fin)
+        return CHECKPOINT, (f"bị đưa tới trang xác minh (checkpoint {cp}) — {final_url[:90]}" if cp
+                            else "bị đưa tới trang xác minh (checkpoint)")
     if any(d in fin for d in _DAU_DANG_NHAP):
         return DIE, "phiên đã bị Facebook huỷ (bị đá về đăng nhập)"
     # mbasic đã bị Facebook bỏ -> trang "Lỗi". Gặp là biết đang gọi sai chỗ, KHÔNG được coi là Live.

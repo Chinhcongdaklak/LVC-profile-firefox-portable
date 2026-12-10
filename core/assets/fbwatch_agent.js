@@ -194,25 +194,80 @@ if (typeof sendAsyncMessage === "function") {
     })();
   }
 
-  var DA_CHAY = false, TB_XONG = false;
+  // ---- DANG XUAT (nguoi dung 22/10): Facebook vang acc ra "index.php?next=..." voi man NHO TAI KHOAN
+  // (anh + "Tiếp tục" + "Dùng trang cá nhân khác" + "Tạo tài khoản mới") — KHONG co /login trong URL,
+  // KHONG co o email/mat khau. Truoc day agent coi la "trang khoi dau" -> dieu huong sang /notifications
+  // -> FB da ve index.php?next=... -> dieu huong lai... = trinh duyet NHAY mai, khong bao logged-out nen
+  // mo-dun dang nhap khong bao gio duoc goi.
+  var MAN_DANG_NHAP = new RegExp(
+    "dùng trang cá nhân khác|use another profile"
+    + "|tạo tài khoản mới|create new account"
+    + "|đăng nhập vào facebook|log in to facebook"
+    + "|quên mật khẩu\\?|forgotten password\\?|forgot password\\?", "i");
+
+  /** Ly do neu trang dang la trang DANG NHAP (acc bi dang xuat), "" neu khong. THUAN (node kiem). */
+  function laTrangDangNhapFb(href, doc) {
+    href = low(href || "");
+    if (href.indexOf("facebook.com") === -1) { return ""; }
+    if (href.indexOf("/login") !== -1 || href.indexOf("login.php") !== -1) { return "url đăng nhập"; }
+    if (/facebook\.com\/(index\.php)?\?next=/.test(href) || href.indexOf("/index.php?next=") !== -1) {
+      return "url index.php?next=";
+    }
+    if (!doc) { return ""; }
+    try {
+      var email = doc.querySelector('input[name="email"], input#email');
+      var pass = doc.querySelector('input[name="pass"], input#pass');
+      if (email && pass) { return "có form đăng nhập"; }
+    } catch (e) {}
+    try {
+      var chu = (doc.body && doc.body.innerText) || "";
+      if (MAN_DANG_NHAP.test(chu)) { return "màn nhớ tài khoản / mời đăng nhập"; }
+    } catch (e) {}
+    return "";
+  }
+
+  //: Dieu huong toi dich (thong bao / reel) ma cu bi da ve -> qua ngan nay lan thi DUNG, khong nhay mai.
+  var DIEU_HUONG_TOI_DA = 3;
+  var soDieuHuong = 0;
+  function dieuHuong(win, url) {
+    soDieuHuong += 1;
+    if (soDieuHuong > DIEU_HUONG_TOI_DA) {
+      report({ state: "error", detail: "đã điều hướng " + (soDieuHuong - 1)
+        + " lần mà Facebook cứ đưa về " + low(win.location.href).slice(0, 100) + " — dừng, không nháy mãi" });
+      return false;
+    }
+    try { win.location.href = url; } catch (e) {}
+    return true;
+  }
+
+  var DA_CHAY = false, TB_XONG = false, DA_BAO_DX = false;
+  function baoDangXuat(win, ly_do) {
+    if (DA_BAO_DX) { return; }
+    DA_BAO_DX = true;
+    report({ state: "logged-out", detail: ly_do + " — " + low(win.location.href).slice(0, 120) });
+  }
+
   function onPage(win) {
     var cmd = getCommand();
     if (!cmd || cmd.action !== "tuongtac") { return; }
     var doc = win.document, href = low(win.location.href);
+    // CHI lam viec tren trang facebook that. Process-script con chay ca o trang NEN cua extension
+    // (moz-extension://...) va about:blank — truoc day agent di DIEU HUONG ca trang do (do that 22/10).
+    if (href.indexOf("http") !== 0 || href.indexOf("facebook.com") === -1) { return; }
     var reelUrl = cmd.url || "https://www.facebook.com/reel/";
     var soTB = parseInt(cmd.so_thong_bao || 0, 10) || 0;
     var soVideo = parseInt(cmd.so_video || 0, 10) || 0;
 
     if (href.indexOf("/checkpoint") !== -1) { report({ state: "error", detail: "checkpoint" }); return; }
-    // Acc bi DANG XUAT giua chung -> ve trang login. Bao logged-out de cha goi mo-dun dang nhap lai.
-    if (href.indexOf("/login") !== -1 || href.indexOf("login.php") !== -1) {
-      report({ state: "logged-out", detail: href.slice(0, 120) }); return;
-    }
+    // Acc bi DANG XUAT -> bao logged-out de cha goi mo-dun dang nhap lai. KHONG dieu huong gi them.
+    if (DA_BAO_DX) { return; }
+    var dx = laTrangDangNhapFb(href, null);       // luc vua tai: chi xet URL
+    if (dx) { baoDangXuat(win, dx); return; }
 
     function sangReel() {
       if (soVideo > 0) {
         if (href.indexOf("/reel") === -1 && href.indexOf("/watch") === -1) {
-          try { win.location.href = reelUrl; } catch (e) {}
+          dieuHuong(win, reelUrl);
         } else if (!DA_CHAY) {
           DA_CHAY = true;
           win.setTimeout(function () { onReel(win, doc, cmd); }, 3000);
@@ -223,7 +278,7 @@ if (typeof sendAsyncMessage === "function") {
     }
     function dieuHuongDau() {
       // Muc tieu ĐẦU: thông báo (nếu chọn) rồi mới tới reel.
-      if (soTB > 0 && !TB_XONG) { try { win.location.href = TB_URL; } catch (e) {} }
+      if (soTB > 0 && !TB_XONG) { dieuHuong(win, TB_URL); }
       else { sangReel(); }
     }
 
@@ -232,6 +287,9 @@ if (typeof sendAsyncMessage === "function") {
         && href.indexOf("/notifications") === -1) {
       win.setTimeout(function () {
         try {
+          // DOM da ve xong: man "nho tai khoan" khong co dau hieu o URL -> do theo chu/form.
+          var dx2 = laTrangDangNhapFb(win.location.href, doc);
+          if (dx2) { baoDangXuat(win, dx2); return; }
           if (dangLaPage(doc)) {
             report({ state: "seen", detail: "đang là PAGE -> chuyển về cá nhân" });
             veCaNhan(win, doc);

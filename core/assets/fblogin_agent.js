@@ -27,10 +27,59 @@ function qlfpKieuMan(o) {
   if (o.coEmail && o.coPass) { return "full"; }
   if (o.coPass) { return "pass-only"; }
   if (o.coTiepTuc && (o.coDungKhac || /[?&](stype=lo|flo=1)(&|$)/i.test(o.url || ""))) { return "saved-profile"; }
+  if (o.coNutNho) { return "saved-profile"; }     // nhan theo CAU TRUC (ngon ngu nao cung duoc)
   return "";
 }
+/** Man "nho profile" nhan theo CAU TRUC, KHONG theo chu (giao dien Nhat/Han/... van bam duoc).
+ *  ds = [{top,left,width,height,aria,href}] cac nut dang hien. Man nay la mot COT nut rong xep doc:
+ *  nut 1 = "Tiep tuc", nut 2 = "Dung trang ca nhan khac", (nut 3 = tao tai khoan moi).
+ *  Tra {tiepTuc: i, khac: j} (chi so trong ds) hoac null. */
+function qlfpChonNutNho(ds) {
+  var ung = [];
+  (ds || []).forEach(function (b, i) {
+    if (!b || !(b.width >= 150) || !(b.height >= 24 && b.height <= 90)) { return; }
+    if (/\/r\.php|\/reg\/|signup|\/recover|\/identify/i.test(b.href || "")) { return; }
+    ung.push({ i: i, b: b });
+  });
+  ung.sort(function (x, y) { return x.b.top - y.b.top || x.b.left - y.b.left; });
+  var nhom = [];                                   // gop cac nut LONG NHAU (cung vi tri) thanh mot
+  ung.forEach(function (u) {
+    var cy = u.b.top + u.b.height / 2, cx = u.b.left + u.b.width / 2, g = null;
+    nhom.forEach(function (n) {
+      var r = n.b;
+      if (cy >= r.top && cy <= r.top + r.height && cx >= r.left && cx <= r.left + r.width) { g = n; }
+    });
+    if (!g) { nhom.push({ i: u.i, b: u.b }); return; }
+    // nut THAT la nut co aria-label (kem ten acc); nut chu tron bam khong an.
+    if (!(g.b.aria || "").trim() && (u.b.aria || "").trim()) { g.i = u.i; g.b = u.b; }
+  });
+  if (nhom.length < 2) { return null; }
+  // hai nut dau phai cung COT (lech trai < 40px) va xep DOC
+  if (Math.abs(nhom[0].b.left - nhom[1].b.left) > 40 || nhom[1].b.top < nhom[0].b.top + nhom[0].b.height - 4) { return null; }
+  return { tiepTuc: nhom[0].i, khac: nhom[1].i };
+}
+/** Nut GAN o nhap nhat (nut gui cua o do), theo VI TRI: cung hang ben phai hoac ngay ben duoi.
+ *  o = {top,left,width,height}; ds = cac nut dang hien. Tra chi so hoac -1. */
+function qlfpNutGanO(o, ds) {
+  var tot = -1, diem = 1e9;
+  if (!o) { return -1; }
+  var ox = o.left + o.width / 2, oy = o.top + o.height / 2;
+  (ds || []).forEach(function (b, i) {
+    if (!b || !(b.width >= 50) || !(b.height >= 18 && b.height <= 90)) { return; }
+    if (b.top + b.height <= o.top + 2 && b.left < o.left + o.width) { return; }       // nam TREN o nhap
+    if (b.left <= o.left && b.top <= o.top && b.left + b.width >= o.left + o.width
+        && b.top + b.height >= o.top + o.height) { return; }                          // boc ca o nhap
+    if (b.left >= o.left && b.left + b.width <= o.left + o.width
+        && b.top >= o.top && b.top + b.height <= o.top + o.height) { return; }        // nam TRONG o (nut con mat)
+    if (/\/r\.php|\/reg\/|signup|\/recover|\/identify/i.test(b.href || "")) { return; }
+    var bx = b.left + b.width / 2, by = b.top + b.height / 2;
+    var d = Math.abs(bx - ox) + Math.abs(by - oy) * 1.5;
+    if (d < diem) { diem = d; tot = i; }
+  });
+  return tot;
+}
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { kieuMan: qlfpKieuMan, laDungKhac: qlfpLaDungKhac };
+  module.exports = { kieuMan: qlfpKieuMan, laDungKhac: qlfpLaDungKhac, chonNutNho: qlfpChonNutNho, nutGanO: qlfpNutGanO };
 }
 
 if (typeof sendAsyncMessage === "function") {
@@ -82,6 +131,47 @@ if (typeof sendAsyncMessage === "function") {
   }
 
   function q(doc, sel) { try { return doc.querySelector(sel); } catch (e) { return null; } }
+  /** Cac nut dang hien + toa do (cho phan nhan dang theo CAU TRUC). */
+  function nutHien(doc) {
+    var els = [], ds = [];
+    try {
+      Array.prototype.slice.call(doc.querySelectorAll('[role="button"],button,input[type="submit"]')).forEach(function (b) {
+        if (!vis(b)) { return; }
+        var r = b.getBoundingClientRect();
+        els.push(b);
+        ds.push({ top: r.top, left: r.left, width: r.width, height: r.height,
+                  aria: b.getAttribute("aria-label") || "", href: b.getAttribute("href") || "" });
+      });
+    } catch (e) {}
+    return { els: els, ds: ds };
+  }
+  /** Nut gui cua mot o nhap, KHONG can dung ngon ngu: nut gan o nhat, roi nut submit cua form. */
+  function nutGanO(doc, inp) {
+    if (!inp) { return null; }
+    try {
+      var r = inp.getBoundingClientRect(), n = nutHien(doc);
+      var i = qlfpNutGanO({ top: r.top, left: r.left, width: r.width, height: r.height }, n.ds);
+      if (i >= 0) { return n.els[i]; }
+      var f = inp.form;
+      if (f) {
+        var sb = f.querySelector('button[type=submit],input[type=submit],button:not([type])');
+        if (sb && vis(sb)) { return sb; }
+      }
+    } catch (e) {}
+    return null;
+  }
+  /** Man "nho profile" theo CAU TRUC: URL dang nhap, khong co o email/pass/ma, co cot nut xep doc. */
+  function nutNho(win, doc) {
+    try {
+      var h = low(win.location.href);
+      if (!/facebook\.com\/(login|index\.php)|[?&](stype=lo|flo=1)/.test(h)) { return null; }
+      if (/two_step|two_factor|checkpoint|\/identify|\/recover/.test(h)) { return null; }
+      var em = q(doc, "input[name=email]"), pw = q(doc, "input[name=pass]");
+      if ((em && vis(em)) || (pw && vis(pw)) || codeInput(doc)) { return null; }
+      var n = nutHien(doc), c = qlfpChonNutNho(n.ds);
+      return c ? { tiepTuc: n.els[c.tiepTuc], khac: n.els[c.khac] } : null;
+    } catch (e) { return null; }
+  }
   function loginBtn(doc, win) {
     // Nut "Log in"/"Dang nhap": uu tien div[role=button] khop chu, roi button/input[name=login].
     var cands = Array.prototype.slice.call(doc.querySelectorAll('[role="button"],button,input[type="submit"]'));
@@ -91,7 +181,10 @@ if (typeof sendAsyncMessage === "function") {
       return /log in|đăng nhập|dang nhap/.test(s);
     });
     if (m.length) { return m[m.length - 1]; }
-    return q(doc, 'input[name=login],button[name=login],[data-testid=royal-login-button]');
+    var c = q(doc, 'input[name=login],button[name=login],[data-testid=royal-login-button],[data-testid=royal_login_button]');
+    if (c && vis(c)) { return c; }
+    // Giao dien ngon ngu khac (Nhat, Han...): khong khop chu -> lay nut GAN o mat khau.
+    return nutGanO(doc, q(doc, "input[name=pass]")) || c;
   }
   /** Cac nut/link hien co chu khop ``re`` (aria-label uu tien, roi chu, roi value). */
   function nutTheoChu(doc, re) {
@@ -119,6 +212,7 @@ if (typeof sendAsyncMessage === "function") {
     return (coTen.length ? coTen : ds)[0];
   }
   var lanTiepTuc = 0;    // so lan da bam "Tiep tuc" o man nho profile
+  var nhipNutNho = 0;    // so nhip lien tiep thay man nho profile theo CAU TRUC
   var lanInvalid = 0;    // so lan gap "Invalid request" o trang 2FA -> dang nhap lai tu dau (toi da INVALID_TOI_DA)
   var dangXuLyInvalid = false;   // dang dieu huong ra URL login sau "Invalid request" -> chan lam lai
   function codeInput(doc) {
@@ -137,7 +231,8 @@ if (typeof sendAsyncMessage === "function") {
       return /continue|tiếp tục|tiep tuc|submit|xác nhận|xac nhan|next|đăng nhập|dang nhap|try another way|thử cách khác/.test(s)
              && !/thử cách khác|try another way/.test(s);
     });
-    return m.length ? m[m.length - 1] : null;
+    if (m.length) { return m[m.length - 1]; }
+    return nutGanO(doc, codeInput(doc));           // ngon ngu khac: nut gan o nhap ma
   }
   function kieuDieuHuong(win) {
     var ra = [];
@@ -600,13 +695,19 @@ if (typeof sendAsyncMessage === "function") {
         }
       }
       var tt = tiepTucBtn(doc);
+      // Khong khop chu (giao dien Nhat/Han/...): nhan man "nho profile" theo CAU TRUC. Phai thay
+      // HAI nhip lien tiep (trang da dung yen) moi tin, tranh bam nham luc trang dang ve.
+      var cauTruc = tt ? null : nutNho(win, doc);
+      if (cauTruc) { nhipNutNho++; } else { nhipNutNho = 0; }
+      if (cauTruc && nhipNutNho >= 2) { tt = cauTruc.tiepTuc; } else { cauTruc = null; }
       var kieu = qlfpKieuMan({
-        coEmail: !!(em && vis(em)), coPass: !!(pw && vis(pw)), coTiepTuc: !!tt,
+        coEmail: !!(em && vis(em)), coPass: !!(pw && vis(pw)), coTiepTuc: !!tt, coNutNho: !!cauTruc,
         coDungKhac: qlfpLaDungKhac(doc.body ? doc.body.innerText : ""), url: win.location.href });
       if (kieu === "saved-profile") {
         lanTiepTuc++;
         var ds = nutTheoChu(doc, /^(tiếp tục|tiep tuc|continue)(\s|$)/i);
-        report("seen", "nho-profile lan " + lanTiepTuc + " | " + ds.map(moTaNut).join(" ; ").slice(0, 320));
+        report("seen", "nho-profile lan " + lanTiepTuc + (cauTruc ? " (theo cau truc) " + moTaNut(tt) : "")
+               + " | " + ds.map(moTaNut).join(" ; ").slice(0, 320));
         if (lanTiepTuc <= 2) {
           // Lan 1: chuoi su kien "nguoi that"; lan 2: them .click() + href (neu la link).
           clickReal(win, tt);
@@ -618,6 +719,7 @@ if (typeof sendAsyncMessage === "function") {
         } else {
           // Van ke man nho profile -> "Dung trang ca nhan khac" ra form email+pass (agent dien duoc).
           var khac = nutTheoChu(doc, /dùng trang cá nhân khác|dung trang ca nhan khac|use another profile|log into another account|đăng nhập bằng tài khoản khác/i);
+          if (!khac.length && cauTruc && cauTruc.khac) { khac = [cauTruc.khac]; }
           if (khac.length) {
             clickReal(win, khac[0]);
             try { khac[0].click(); } catch (e) {}

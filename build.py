@@ -40,6 +40,8 @@ HIDDEN = [
     # Pillow tim lop ghep anh voi Tk qua module nay; thieu no thi logo tren
     # header va icon PNG khong nap duoc.
     "PIL._tkinter_finder",
+    # PySocks: requests di qua proxy SOCKS cua acc (core/proxy_acc) nap no gian tiep.
+    "socks",
 ]
 
 # Moi MO-DUN trong core/modun/ (ADR-028): dam bao PyInstaller gom du du da import tinh
@@ -47,6 +49,11 @@ HIDDEN = [
 try:
     from PyInstaller.utils.hooks import collect_submodules
     HIDDEN += collect_submodules("core.modun")
+    # Loi tab Hotmail (chep tu tool LVC Read Hotmail): core/rhm/* + goi mail tam, cung import
+    # dong (recovery_code, gettoken) nen gom het.
+    HIDDEN += collect_submodules("core.rhm")
+    # playwright: luong "Dang nhap Hotmail lay token" / "Mo khoa Press and Hold" dieu khien Chromium.
+    HIDDEN += collect_submodules("playwright")
 except Exception:  # noqa: BLE001 - khong co PyInstaller luc import build cung khong sao
     pass
 
@@ -58,6 +65,9 @@ COLLECT_DATA = [
     # lich dang (quy doi gio page <-> gio may) nem ZoneInfoNotFoundError tren ban .exe.
     "tzdata",
 ]
+
+# core/rhm/nordvpn_countries.json (danh sach quoc gia/thanh pho NordVPN) di kem phan Hotmail.
+DATA.append((os.path.join("core", "rhm", "nordvpn_countries.json"), os.path.join("core", "rhm")))
 
 #: Thu vien nap module dong (PyInstaller do khong het) -> gom TAT CA.
 #: - websockets: giao tiep WebDriver BiDi voi Firefox (quet bai, check tuong).

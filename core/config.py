@@ -119,6 +119,13 @@ class Settings:
     #: la thay Firefox tu nhay ra (nguoi dung bao 07/10). Ten acc van tu lay (HTTP, khong
     #: mo trinh duyet). Bat o Cai dat, hoac chuot phai acc > "Lay ten + ngay sinh".
     tu_lay_ngay_sinh: bool = False
+    #: Trinh duyet cua acc mo len thi tu lay thong tin con thieu (ten/avatar bang cookie;
+    #: ngay sinh + gioi tinh mo rieng ~30 giay SAU KHI trinh duyet do dong). Mac dinh BAT.
+    tu_lay_thong_tin: bool = True
+    #: Thong ke follow/view fanpage: tu cap nhat HANG NGAY luc cac gio nay (khung 24h, vd "08:00, 20:00";
+    #: rong = khong tu cap nhat). lan_cuoi = lan cap nhat tu dong gan nhat (ISO).
+    thong_ke_gio: str = "08:00"
+    thong_ke_lan_cuoi: str = ""
     #: Tai khoan NordVPN dung chung khi cai addon NordVPN cho acc X (luu de dien san).
     nordvpn_user: str = ""
     nordvpn_pass: str = ""
@@ -129,6 +136,8 @@ class Settings:
     x_threads: int = 2
     #: O "Luong" RIENG cua tab YouTube (so acc Gmail chay cung luc).
     yt_threads: int = 2
+    #: O "Luong" RIENG cua tab TikTok (so acc TikTok chay cung luc).
+    tt_threads: int = 2
     #: KIEU CUA SO trinh duyet: "binh_thuong" (MAC DINH, tool khong sap xep) | "ba_cot"
     #: (3 cot co dinh, browser thu 4 tro di xep lop chong len; van keo di duoc).
     kieu_cua_so: str = "binh_thuong"

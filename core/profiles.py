@@ -508,6 +508,12 @@ class ProfileManager:
             use_shim=getattr(self.settings, "use_tz_shim", False),
             user_agent=(account.extra.get("user_agent") or "").strip(),
         )
+        # Passkey acc dang giu (nhap tu may khac / profile vua tao lai) ma profile chua co -> day vao.
+        try:
+            from . import passkey
+            passkey.day_vao_profile(account, profile)
+        except Exception:  # noqa: BLE001
+            pass
         # Moi profile mot icon rieng tren thanh tac vu (khong gom chung).
         self._set_taskbar_id(account)
 

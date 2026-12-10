@@ -221,8 +221,11 @@ def login_web(manager, account, *, timeout: float = 200.0,
                                  "đã đăng nhập sẵn — phiên còn sống, không cần đăng nhập lại"
                                  + (f" ({ct_san})" if ct_san else ""), noi)
         if tt_san == checkwall.CHECKPOINT:
+            from core.trang_thai import ma_checkpoint
+            cp = ma_checkpoint(ct_san)
             return _ket_thuc_som(manager, account, CHECKPOINT,
-                                 "acc đang bị checkpoint — cần xác minh tay", noi)
+                                 f"acc đang bị checkpoint{' ' + cp if cp else ''} — cần xác minh tay"
+                                 + (f" ({ct_san})" if ct_san else ""), noi)
         if tt_san:
             noi(f"[{account.id}] phiên sẵn có: {tt_san} — mở form đăng nhập.")
 
@@ -240,6 +243,7 @@ def login_web(manager, account, *, timeout: float = 200.0,
     states: set = set()
     _seen_details: set = set()
     dom_2fa = ""
+    cp_url = ""
     last_code_at = 0.0
     deadline = time.time() + timeout
     # TRAN CUNG: cac trang thai "dang cho" gia han deadline moi nhip -> khong co tran thi
@@ -291,6 +295,8 @@ def login_web(manager, account, *, timeout: float = 200.0,
                             + ("" if st in ("captcha-tick", "captcha-ticked") else
                                " — nếu Facebook đòi chọn ảnh, hãy làm trên cửa sổ Firefox"))
                 elif st and st not in states:
+                    if st == "checkpoint":
+                        cp_url = det          # agent gui kem URL /checkpoint/<so> -> loai checkpoint
                     states.add(st)
                     noi(f"[{account.id}] {st}" + (f": {det[:60]}" if det else ""))
                 # Dinh CAPTCHA: agent bao lien tuc trong luc cho -> GIA HAN deadline de nguoi dung kip giai.
@@ -364,6 +370,11 @@ def login_web(manager, account, *, timeout: float = 200.0,
                           "hoặc đăng nhập TAY một lần rồi thử lại"),
               DONG_TAY: "trình duyệt bị đóng giữa chừng — đã dừng đăng nhập",
               KHONG_RO: "không rõ kết quả (hết giờ)"}.get(status, status or "")
+    if status == CHECKPOINT:
+        from core.trang_thai import ma_checkpoint
+        cp = ma_checkpoint(cp_url)
+        if cp:
+            detail = f"acc bị checkpoint {cp} — cần xác minh tay ({cp_url[:90]})"
     if status == HAI_FA_LOI and dom_2fa:
         detail += f" | 2FA DOM: {dom_2fa[:120]}"
     if ok:

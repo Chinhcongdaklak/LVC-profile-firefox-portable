@@ -164,12 +164,15 @@ def read_fb_cookies(profile_dir: str) -> str:
 
 
 def _opener(proxy: Proxy) -> urllib.request.OpenerDirector:
+    """Opener di qua proxy cua acc. SOCKS: urllib khong ho tro -> CHAN (khong roi ve IP may)."""
+    from . import proxy_acc
     handlers = []
-    if proxy.enabled and not proxy.is_socks:
-        auth = f"{proxy.username}:{proxy.password}@" if proxy.needs_auth else ""
-        url = f"http://{auth}{proxy.host}:{proxy.port}"
+    if proxy is not None and proxy.enabled:
+        if proxy.is_socks:
+            raise FbGroupError("Acc dùng proxy SOCKS — phần tải bằng HTTP chưa đi được qua SOCKS, "
+                               "dừng lại để không lộ IP máy.")
+        url = proxy_acc.url(proxy)          # ten/mat khau da ma hoa (mat khau co '#')
         handlers.append(urllib.request.ProxyHandler({"http": url, "https": url}))
-    # Proxy SOCKS: urllib khong ho tro san -> di thang (hiem dung cho mbasic).
     return urllib.request.build_opener(*handlers)
 
 
@@ -458,7 +461,7 @@ def _download_one(opener, cookie: str, url: str, dest: str) -> bool:
 
 
 def _download_media(opener, cookie: str, post: Post, media_dir: str,
-                    max_img: int = 10, cookiefile: str = "") -> None:
+                    max_img: int = 10, cookiefile: str = "", proxy=None) -> None:
     """Tai anh + video cua bai ve ``media_dir``. Ghi trang thai vao post.status.
 
     Anh: tai thang qua HTTP (proxy + cookie). Video: dung yt-dlp voi link bai/reel
@@ -489,7 +492,7 @@ def _download_media(opener, cookie: str, post: Post, media_dir: str,
     for index, url in enumerate(cand):
         try:
             path = dl.download_video(url, media_dir, cookiefile=cookiefile,
-                                     base=f"{base}_v{index}")
+                                     base=f"{base}_v{index}", proxy=proxy)
             post.saved_videos.append(path)
             vid_ok += 1
         except dl.DownloadError:
@@ -743,7 +746,7 @@ def download_all(posts: list[Post], profile_dir: str, proxy: Proxy,
     for i, post in enumerate(posts, start=1):
         if on_status:
             on_status(f"Đang tải media bài {i}/{len(posts)}...")
-        _download_media(opener, cookie, post, media_dir, cookiefile=cookiefile)
+        _download_media(opener, cookie, post, media_dir, cookiefile=cookiefile, proxy=proxy)
 
 
 def posts_from_raw(raw: list[dict], group_url: str) -> list[Post]:
@@ -847,7 +850,7 @@ def scan_group_mbasic(
     if download:
         for i, post in enumerate(posts, start=1):
             status(f"Đang tải media bài {i}/{len(posts)}...")
-            _download_media(opener, cookie, post, media_dir)
+            _download_media(opener, cookie, post, media_dir, proxy=proxy)
     else:
         for post in posts:
             n = len(post.images) + len(post.videos)
