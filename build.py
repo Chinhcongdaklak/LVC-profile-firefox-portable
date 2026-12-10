@@ -96,8 +96,8 @@ def check_deps() -> None:
 
 def build(debug: bool, clean: bool) -> str:
     for source, _ in DATA:
-        if not os.path.isdir(os.path.join(ROOT, source)):
-            print(f"Khong tim thay thu muc tai nguyen: {source}")
+        if not os.path.exists(os.path.join(ROOT, source)):
+            print(f"Khong tim thay tai nguyen: {source}")
             sys.exit(1)
 
     name = f"{APP_NAME} (debug)" if debug else APP_NAME
