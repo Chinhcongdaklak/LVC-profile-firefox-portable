@@ -1395,6 +1395,21 @@ def uid_khong_thay(accounts, text: str) -> list:
 TAT_CA_NHOM = "Tất cả nhóm"
 
 
+class _OChon:
+    """Trang thai chon cua mot acc (get/set nhu BooleanVar, nhung nhe va chi ve lai DONG cua no)."""
+
+    def __init__(self, gia_tri: bool, khi_doi):
+        self._v, self._khi_doi = bool(gia_tri), khi_doi
+
+    def get(self) -> bool:
+        return self._v
+
+    def set(self, v) -> None:
+        if bool(v) != self._v:
+            self._v = bool(v)
+            self._khi_doi()
+
+
 class AccountPickerDialog(BaseDialog):
     """Chon tai khoan tu danh sach: o tim (nhieu UID), LOC NHOM, va KEO CHUOT chon nhieu acc."""
 
@@ -1414,7 +1429,7 @@ class AccountPickerDialog(BaseDialog):
             head, placeholder_text="Tìm theo ID / nhóm / ghi chú — dán nhiều UID cách nhau bằng "
                                    "khoảng trắng hoặc dấu phẩy")
         self.search.pack(side="left", fill="x", expand=True)
-        self.search.bind("<KeyRelease>", lambda _e: self._fill())
+        self.search.bind("<KeyRelease>", lambda _e: self._hen_fill())
 
         tools = ctk.CTkFrame(self, fg_color="transparent")
         tools.pack(fill="x", padx=PAD, pady=(0, 4))
@@ -1437,24 +1452,30 @@ class AccountPickerDialog(BaseDialog):
                      "Shift+bấm để chọn cả dải.",
                      text_color="gray50").pack(anchor="w", padx=PAD)
 
-        # Hang tieu de cot, nam ngoai vung cuon de luon nhin thay.
-        dam = ctk.CTkFont(weight="bold")
-        tieu_de = ctk.CTkFrame(self, fg_color="transparent")
-        tieu_de.pack(fill="x", padx=PAD)
-        ctk.CTkLabel(tieu_de, text="ID acc", font=dam, width=ID_W, anchor="w").pack(
-            side="left", padx=(28, 0))
-        ctk.CTkLabel(tieu_de, text="Nhóm", font=dam, width=GROUP_W, anchor="w").pack(
-            side="left")
-        ctk.CTkLabel(tieu_de, text="Ghi chú", font=dam, anchor="w").pack(
-            side="left", fill="x", expand=True)
+        # MOT bang Treeview thay cho moi acc 6 widget: tram acc mo ngay, go tim khong giat (2026-12-10).
+        wrap = ctk.CTkFrame(self)
+        wrap.pack(fill="both", expand=True, padx=PAD)
+        self.tree = ttk.Treeview(wrap, columns=("tick", "id", "nhom", "ghi"), show="headings",
+                                 style="Accounts.Treeview", selectmode="none")
+        for k, t, w, gian in (("tick", "✓", 40, False), ("id", "ID acc", ID_W, False),
+                              ("nhom", "Nhóm", GROUP_W, False), ("ghi", "Ghi chú", 260, True)):
+            self.tree.heading(k, text=t, anchor="center" if k == "tick" else "w")
+            self.tree.column(k, width=w, minwidth=40, stretch=gian,
+                             anchor="center" if k == "tick" else "w")
+        self.tree.tag_configure("chon", background="#1f6aa5", foreground="white")
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.tree.pack(side="left", fill="both", expand=True)
+        self.tree.bind("<Button-1>", self._bam)
+        self.tree.bind("<Shift-Button-1>", self._bam_shift)
+        self.tree.bind("<B1-Motion>", self._drag_move)
+        self.tree.bind("<ButtonRelease-1>", self._drag_end)
 
-        self.body = ctk.CTkScrollableFrame(self, fg_color="transparent")
-        self.body.pack(fill="both", expand=True, padx=PAD)
-
+        da_chon = set(picked_ids or ())
         for account in self._accounts:
-            variable = tk.BooleanVar(value=account.id in picked_ids)
-            variable.trace_add("write", lambda *_a: self._count())
-            self._vars[account.id] = variable
+            self._vars[account.id] = _OChon(account.id in da_chon,
+                                            lambda a=account.id: self._doi_chon(a))
 
         buttons = ctk.CTkFrame(self, fg_color="transparent")
         buttons.pack(fill="x", padx=PAD, pady=PAD)
@@ -1474,57 +1495,55 @@ class AccountPickerDialog(BaseDialog):
             ds = [a for a in ds if (a.group or "").strip() == nhom]
         return ds
 
+    def _hen_fill(self) -> None:
+        """Go o tim: doi ngung go mot chut roi moi loc (go lien tuc khong ve lai tung phim)."""
+        if getattr(self, "_hen", None):
+            self.after_cancel(self._hen)
+        self._hen = self.after(150, self._fill)
+
     def _fill(self) -> None:
-        """Ve lai danh sach. Moi dong la mot hang: o tick + ID, nhom, ghi chu.
-
-        Khong nhet nhom vao chinh chu cua o tick nua: nhu vay cot khong thang
-        hang, ma ghi chu thi dai ngan khac nhau nen cang loan.
-
-        Moi hang gan ``_acc_id`` + bind chuot (Button-1/B1-Motion/ButtonRelease-1) de
-        KEO CHUOT chon nhieu acc mot luc (winfo_containing tim acc duoi con tro).
-        """
-        for child in self.body.winfo_children():
-            child.destroy()
-        for account in self._dang_hien():
-            hang = ctk.CTkFrame(self.body, fg_color="transparent")
-            hang.pack(fill="x", pady=1)
-            hang._acc_id = account.id                       # de tim acc duoi con tro khi keo
-            # O TICH khong chu (bam thang vao o tich = tu toggle) + NHAN ID rieng de KEO CHUOT
-            # tren ca cot ID cung chon duoc (nguoi dung 22/10: "keo dung dong la chon duoc").
-            ctk.CTkCheckBox(hang, text="", width=24, variable=self._vars[account.id]).pack(side="left")
-            lb_id = ctk.CTkLabel(hang, text=account.id, width=ID_W - 24, anchor="w")
-            lb_id.pack(side="left")
-            lb_nhom = ctk.CTkLabel(hang, text=account.group or "—", width=GROUP_W, anchor="w",
-                                   text_color="gray60")
-            lb_nhom.pack(side="left")
-            ghi_chu = (account.note or "").replace(chr(10), " ").strip()
-            lb_ghi = ctk.CTkLabel(hang, text=ghi_chu or "—", anchor="w", justify="left",
-                                  text_color="gray60")
-            lb_ghi.pack(side="left", fill="x", expand=True)
-            # Keo chuot tren HANG / ID / NHOM / GHI CHU (khong phai o tich) -> chon/bo nhieu dong.
-            # Shift+chuot trai -> chon CA DAI tu dong da bam truoc den dong nay.
-            for w in (hang, lb_id, lb_nhom, lb_ghi):
-                w.bind("<Button-1>", lambda e, a=account.id: self._drag_start(a))
-                w.bind("<B1-Motion>", self._drag_move)
-                w.bind("<ButtonRelease-1>", self._drag_end)
-                w.bind("<Shift-Button-1>", lambda e, a=account.id: self._shift_click(a))
+        """Ve lai bang theo o tim + nhom dang chon."""
+        self._hen = None
+        self.tree.delete(*self.tree.get_children())
+        for a in self._dang_hien():
+            chon = self._vars[a.id].get()
+            self.tree.insert("", "end", iid=a.id, tags=("chon",) if chon else (), values=(
+                "☑" if chon else "☐", a.id, a.group or "—",
+                (a.note or "").replace(chr(10), " ").strip() or "—"))
         self._count()
 
+    def _doi_chon(self, acc_id: str) -> None:
+        """Mot acc vua duoc chon / bo -> ve lai dung dong do, dem lai MOT lan khi ranh."""
+        if self.tree.exists(acc_id):
+            chon = self._vars[acc_id].get()
+            self.tree.set(acc_id, "tick", "☑" if chon else "☐")
+            self.tree.item(acc_id, tags=("chon",) if chon else ())
+        if not getattr(self, "_hen_dem", None):
+            self._hen_dem = self.after_idle(self._count)
+
     def _acc_duoi_chuot(self, x_root: int, y_root: int):
-        """Acc id cua hang nam duoi con tro (di len cay master tim ``_acc_id``)."""
-        w = self.winfo_containing(x_root, y_root)
-        while w is not None:
-            aid = getattr(w, "_acc_id", None)
-            if aid:
-                return aid
-            w = getattr(w, "master", None)
-        return None
+        """Acc id cua dong nam duoi con tro."""
+        return self.tree.identify_row(y_root - self.tree.winfo_rooty()) or None
+
+    def _bam(self, event):
+        if self.tree.identify_region(event.x, event.y) != "cell":
+            return None                    # bam tieu de cot -> de Treeview xu ly (keo rong cot)
+        aid = self.tree.identify_row(event.y)
+        if aid:
+            self._drag_start(aid)
+        return "break"
+
+    def _bam_shift(self, event):
+        aid = self.tree.identify_row(event.y)
+        if aid:
+            self._shift_click(aid)
+        return "break"
 
     def _drag_start(self, acc_id: str) -> None:
         var = self._vars.get(acc_id)
         if var is None:
             return
-        self._anchor = acc_id                  # neo cho Shift+chuot chon ca dai
+        self._anchor = self._drag_cuoi = acc_id    # neo cho Shift+chuot chon ca dai
         self._drag_active = True
         self._drag_target = not var.get()      # keo tu dong dau: dao trang thai dong do
         var.set(self._drag_target)
@@ -1549,16 +1568,30 @@ class AccountPickerDialog(BaseDialog):
     def _drag_move(self, event) -> None:
         if not self._drag_active:
             return
+        # Keo ra ngoai mep tren/duoi bang -> tu cuon theo.
+        y = event.y_root - self.tree.winfo_rooty()
+        if y < 30:
+            self.tree.yview_scroll(-1, "units")
+        elif y > self.tree.winfo_height():
+            self.tree.yview_scroll(1, "units")
         aid = self._acc_duoi_chuot(event.x_root, event.y_root)
-        if aid is not None:
-            var = self._vars.get(aid)
-            if var is not None and var.get() != self._drag_target:
-                var.set(self._drag_target)
+        if aid is None or aid == self._drag_cuoi:
+            return
+        # Keo nhanh thi chuot nhay coc -> lap ca doan tu dong truoc toi dong nay.
+        ids = list(self.tree.get_children())
+        if aid not in ids:
+            return
+        dau = self._drag_cuoi if self._drag_cuoi in ids else aid
+        i, j = sorted((ids.index(dau), ids.index(aid)))
+        for a in ids[i:j + 1]:
+            self._vars[a].set(self._drag_target)
+        self._drag_cuoi = aid
 
     def _drag_end(self, _event=None) -> None:
         self._drag_active = False
 
     def _count(self) -> None:
+        self._hen_dem = None
         picked = sum(1 for v in self._vars.values() if v.get())
         chu = f"đã chọn {picked}/{len(self._vars)}"
         text = self.search.get()
@@ -1752,7 +1785,7 @@ class AccountManagerDialog(BaseDialog):
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.grid(row=1, column=0, sticky="nsew")
         sb.grid(row=1, column=1, sticky="ns")
-        wrap.grid_rowconfigure(0, weight=1)
+        wrap.grid_rowconfigure(1, weight=1)
         wrap.grid_columnconfigure(0, weight=1)
         self.tree.bind("<Double-1>", self._double)
 
