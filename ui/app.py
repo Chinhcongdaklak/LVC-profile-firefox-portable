@@ -21,6 +21,7 @@ from core import cookies as cookie_module
 from core import licensing
 from core import proxy as proxy_module
 from core import autostart
+from core import che_do
 from core import autoup as autoup_module
 from core import avatar as avatar_module
 from core import fbbusiness
@@ -154,7 +155,7 @@ class App(ctk.CTk):
         super().__init__()
         ctk.set_default_color_theme("blue")
 
-        self.title("LVC firefox")
+        self.title(che_do.tieu_de("LVC firefox"))
         self.geometry("1500x820")
         self.minsize(1100, 600)
         self._set_window_icon()
@@ -183,6 +184,7 @@ class App(ctk.CTk):
         _pxa.dat_kho(self.store)
         self.relays = RelayManager()
         self.manager = ProfileManager(self.settings, self.relays)
+        self.manager.hoi_proxy = True      # acc Facebook chua co proxy -> hoi truoc khi mo
         # Nap REGISTRY MO-DUN (ADR-028): moi chuc nang la 1 mo-dun trong core/modun,
         # tool goi theo ma qua App.goi_modun. Them mo-dun = them 1 file, khong sua App.
         try:
@@ -192,6 +194,9 @@ class App(ctk.CTk):
             print("nap mo-dun loi:", exc)
 
         self._events: queue.Queue = queue.Queue()
+        from core import hoi_proxy
+        from ui.hoi_proxy_dialog import tao_hop_hoi
+        hoi_proxy.dat_hop_hoi(tao_hop_hoi(self, self._post))
         # Khoa theo TUNG ACC (khong con _busy toan tool): tac vu tren acc khac nhau
         # chay song song, chi chan khi trung acc dang ban. _busy_accs = id acc dang
         # co tac vu chay; _task_count = so tac vu dang chay (de an/hien thanh tien trinh).
@@ -395,6 +400,12 @@ class App(ctk.CTk):
         self.refresh()
         self._schedule_running_check()
         self._show_after_login()
+        self.after(1500, self._bao_file_acc_hong)
+
+    def _bao_file_acc_hong(self) -> None:
+        for kho in (self.store, self._kho_acc("x"), self._kho_acc("yt")):
+            if kho is not None and kho.canh_bao:
+                messagebox.showwarning("Danh sách acc", kho.canh_bao, parent=self)
 
     def _show_after_login(self) -> None:
         """Hien cua so chinh sau khi qua cong dang nhap.
@@ -496,7 +507,7 @@ class App(ctk.CTk):
                             self.set_status(f"Tương tác trước khi đăng lỗi (bỏ qua): {exc}")
                 if cfg.is_group:
                     return self._upload_to_group(cfg, path, caption, acc_id)
-                if cfg.is_truc_tiep:
+                if cfg.is_truc_tiep and not cfg.is_lich:
                     return self._upload_truc_tiep(cfg, path, caption, acc_id)
                 if not cfg.page_id:
                     raise fbupload.UploadError("Chưa nhập ID fanpage.")
@@ -509,6 +520,8 @@ class App(ctk.CTk):
                     if not hen:
                         raise fbupload.UploadError(
                             "Trang đặt lịch nhưng không đọc được giờ hẹn của khung.")
+                    if cfg.is_truc_tiep:          # bat Gan nhan AI
+                        return self._upload_truc_tiep(cfg, path, caption, acc_id, lich=hen)
                     return self._upload_via_browser(cfg, path, caption, acc_id, lich=hen)
                 if cfg.method == "browser":
                     return self._upload_via_browser(cfg, path, caption, acc_id)
@@ -518,6 +531,9 @@ class App(ctk.CTk):
                     raise fbupload.UploadError(
                         "Đăng bằng Graph token cần chọn ACC đăng (để đi qua proxy của acc đó) — "
                         "không đăng bằng IP máy.")
+                from core import hoi_proxy
+                if not hoi_proxy.xin_phep(acc_px):
+                    raise fbupload.UploadError(hoi_proxy.ly_do(acc_px))
                 return fbupload.upload_video(cfg.page_id, cfg.token, path,
                                              description=caption,
                                              proxies=_pxa.cua_acc(acc_px))
@@ -798,8 +814,11 @@ class App(ctk.CTk):
         except fbbusiness.BusinessError as exc:
             raise fbupload.UploadError(str(exc)) from exc
 
-    def _upload_truc_tiep(self, cfg, path: str, caption: str, account_id: str = "") -> str:
-        """Dang THANG len trang ca nhan / fanpage (khong qua Business Suite)."""
+    def _upload_truc_tiep(self, cfg, path: str, caption: str, account_id: str = "",
+                          lich=None) -> str:
+        """Dang THANG len trang ca nhan / fanpage (khong qua Business Suite).
+
+        ``lich`` khac None -> KHONG dang ngay ma hen dung gio."""
         acc_id = account_id or cfg.account_id
         acc = self.store.get(acc_id) if acc_id else None
         if acc is None:
@@ -816,7 +835,8 @@ class App(ctk.CTk):
                     self.manager, acc, "canhan" if cfg.is_canhan else "page", cfg.page_id,
                     primary, caption=caption, kind=fbupload.kind_of(primary), log=noi,
                     medias=medias if len(medias) > 1 else None,
-                    nhan_ai=bool(getattr(cfg, "nhan_ai", True))),
+                    # Fanpage: dang thang DUNG LA cong tac nhan AI. Trang ca nhan: cong tac rieng.
+                    nhan_ai=bool(cfg.nhan_ai) if cfg.is_canhan else True, lich=lich),
                 store=self.store, settings=self.settings, log=noi)
 
         try:
@@ -942,7 +962,7 @@ class App(ctk.CTk):
 
         ctk.CTkLabel(
             header,
-            text="LVC firefox",
+            text=che_do.tieu_de("LVC firefox"),
             font=ctk.CTkFont(size=20, weight="bold"),
         ).pack(side="left", padx=(0, 8), pady=10)
         from .nut_capnhat import NutCapNhat, phien_ban_hien
@@ -3963,7 +3983,9 @@ class App(ctk.CTk):
         tranh bung mot loat Firefox; acc con lai de lan mo sau hoac bam chuot phai.
         """
         try:
-            accs = list(self.store.accounts)
+            # Viec nay tu chay luc mo tool -> acc chua co proxy thi bo qua, khong bat hop hoi.
+            from core import hoi_proxy
+            accs = [a for a in self.store.accounts if hoi_proxy.da_biet(a)]
         except Exception:  # noqa: BLE001
             return
         thieu_ten = tt_module.thieu_ten(accs)
@@ -4407,7 +4429,15 @@ def _thoat_han(ma: int = 0) -> None:
 
 
 def run() -> None:
-    app = App()
+    try:
+        app = App()
+    except OSError as exc:
+        # Vd accounts.json dang bi OneDrive / diet virus khoa: dung lai con hon mo len danh sach rong.
+        import traceback
+        traceback.print_exc()
+        messagebox.showerror("LVC firefox", f"Không mở được dữ liệu:\n{exc}\n\n"
+                             "Tắt chương trình đang giữ file rồi mở lại tool.")
+        _thoat_han(1)
     if app.session is None:   # nguoi dung dong cong dang nhap
         _thoat_han(0)
     app.mainloop()

@@ -3076,7 +3076,8 @@ if (typeof sendAsyncMessage === "function") {
           + " | " + [r.left, r.top, r.width, r.height].map(Math.round).join(",")
           + (e.getAttribute("aria-disabled") === "true" ? " KHOA" : "")
           + (e.getAttribute("aria-checked") ? " checked=" + e.getAttribute("aria-checked") : "")
-          + (e.tagName === "INPUT" && e.checked ? " CHECKED" : ""));
+          + (e.tagName === "INPUT" && e.checked ? " CHECKED" : "")
+          + (e.tagName === "INPUT" && e.type === "text" && e.value ? " ='" + e.value.slice(0, 40) + "'" : ""));
       }
     }
     return ra.join(String.fromCharCode(10));
@@ -3106,13 +3107,14 @@ if (typeof sendAsyncMessage === "function") {
   var TT_NUT = /^(next|tiếp|tiếp tục|continue|post|đăng|share|chia sẻ|publish|share now|post now|đăng ngay|chia sẻ ngay)$/i;
 
   /** Cac nut Next / Dang bam duoc THAT (giua nut khong bi gi che) trong moi hop thoai. */
-  function ttNutXanh(win, doc) {
+  function ttNutXanh(win, doc, lich) {
     var ra = [], els = doc.querySelectorAll('[role="dialog"] [role="button"], [role="dialog"] button');
     for (var i = 0; i < els.length; i++) {
       var e = els[i];
       if (!ttHien(e) || e.getAttribute("aria-disabled") === "true") { continue; }
       // KHONG loc theo mau: nen xanh nam o LOP CON, chinh role=button thi trong suot.
-      if (!TT_NUT.test(textOf(e) || e.getAttribute("aria-label") || "")) { continue; }
+      var chuNut = textOf(e) || e.getAttribute("aria-label") || "";
+      if (!TT_NUT.test(chuNut) && !(lich && TT_LICH_NUT.test(chuNut))) { continue; }
       try { e.scrollIntoView({ block: "nearest" }); } catch (e1) {}
       var r = e.getBoundingClientRect();
       if (r.width < 90) { continue; }
@@ -3246,16 +3248,445 @@ if (typeof sendAsyncMessage === "function") {
     });
   }
 
-  /** Bam Next/Tiep den khi gap nut Dang, bam Dang, cho hop soan dong. */
+  // ------------------------------------------------ HEN GIO khi dang thang (nguoi dung 11/12)
+  // Facebook co HAI giao dien, moi trang / acc mot kieu:
+  //  A. Hop "Reel settings": mo ta o ngay duoi day.
+  //  B. Ca trang /post/create ("Create reel"): nut "Schedule" nam canh "Post" ngay tu dau. Bam no
+  //     -> o ngay / gio -> nut chot CHINH LA gui bai (hoac ve lai composer voi nut "Schedule" xanh).
+  // Kieu A: buoc cuoi "Reel settings" -> dong "Scheduling options" -> o Date + o Time -> "Schedule for
+  // later" -> ve lai "Reel settings": nut xanh "Post" doi thanh "Schedule".
+  // Doi chieu HAI lan: gia tri o ngay/gio, roi dong chu Facebook hien lai ("Today at 12:15 PM") --
+  // o nhap co khi nhan chu ma Facebook van giu gio cu. Lech mot chut la DUNG, khong bam.
+  var TT_LICH_DONG = /^(scheduling options|(tùy|tuỳ|lựa) chọn (lên lịch|đặt lịch|lịch))/i;
+  var TT_LICH_SAU = /^(schedule for later|(lên lịch|đặt lịch|hẹn giờ) .*sau.*)$/i;
+  var TT_LICH_NUT = /^(schedule|schedule (post|reel)|lên lịch|đặt lịch|hẹn giờ|lên lịch đăng)$/i;
+  var TT_LICH_SEL = '[role="dialog"] [role="button"], [role="dialog"] button';
+  var THU_EN = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+  var THU_VI = ["chủ nhật", "thứ hai", "thứ ba", "thứ tư", "thứ năm", "thứ sáu", "thứ bảy"];
+
+  /** So phut trong ngay doc tu chu ("12:15 PM", "20:30", "8:30 CH"), hoac null. */
+  function ttDocGio(chu) {
+    var m = /(\d{1,2}):(\d{2})(?:\s*(am|pm|a\.m|p\.m|sa|ch)(?![a-z]))?/i.exec(String(chu || ""));
+    if (!m) { return null; }
+    var h = parseInt(m[1], 10), p = parseInt(m[2], 10), b = (m[3] || "").toLowerCase();
+    if (h > 23 || p > 59) { return null; }
+    if (b) { h = (h % 12) + (b.charAt(0) === "p" || b === "ch" ? 12 : 0); }
+    return h * 60 + p;
+  }
+
+  /** [ngay, thang, nam | 0] doc tu chu (co the nam giua cau), hoac null.
+   *  ``thangTruoc``: "12/11/2026" la thang 12 (My) hay ngay 12. */
+  function ttDocNgay(chu, thangTruoc) {
+    var t = String(chu || "").toLowerCase(), m, th, re;
+    function so(x) { return x ? parseInt(x, 10) : 0; }
+    m = /(\d{4})-(\d{1,2})-(\d{1,2})/.exec(t);
+    if (m) { return [so(m[3]), so(m[2]), so(m[1])]; }
+    m = /(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})/.exec(t);
+    if (m) {
+      var a = so(m[1]), b = so(m[2]), mdy = a > 12 ? false : (b > 12 ? true : !!thangTruoc);
+      return mdy ? [b, a, so(m[3])] : [a, b, so(m[3])];
+    }
+    m = /(\d{1,2})\s+(?:thg|tháng)\s*(\d{1,2})(?:,?\s*(?:năm\s*)?(\d{4}))?/.exec(t);
+    if (m) { return [so(m[1]), so(m[2]), so(m[3])]; }
+    re = /([a-z]{3,})\.?\s+(\d{1,2})(?![\d:])(?:,?\s+(\d{4}))?/g;         // Dec 11, 2026
+    while ((m = re.exec(t))) {
+      th = THANG_EN.indexOf(m[1].slice(0, 3));
+      if (th >= 0) { return [so(m[2]), th + 1, so(m[3])]; }
+    }
+    re = /(\d{1,2})\s+([a-z]{3,})\.?(?:,?\s+(\d{4}))?/g;                   // 11 Dec 2026
+    while ((m = re.exec(t))) {
+      th = THANG_EN.indexOf(m[2].slice(0, 3));
+      if (th >= 0) { return [so(m[1]), th + 1, so(m[3])]; }
+    }
+    return null;
+  }
+
+  function ttCungNgay(a, b) { return !!a && !!b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2]; }
+
+  /** Dong chu Facebook hien lai ("Today at 12:15 PM") co dung gio hen khong. Doc khong ra = KHONG. */
+  function ttPhuDeDung(chu, lich) {
+    if (ttDocGio(chu) !== ttDocGio(lich.gio)) { return false; }
+    var can = ttDocNgay(lich.ngay), nay = ttDocNgay(lich.hom_nay), t = String(chu || "").toLowerCase();
+    var n = ttDocNgay(chu, true);
+    if (n) { return n[0] === can[0] && n[1] === can[1] && (!n[2] || n[2] === can[2]); }
+    if (!nay) { return false; }
+    var d = new Date(can[2], can[1] - 1, can[0]);
+    var lech = Math.round((d - new Date(nay[2], nay[1] - 1, nay[0])) / 86400000);
+    if (/today|hôm nay/.test(t)) { return lech === 0; }
+    if (/tomorrow|ngày mai/.test(t)) { return lech === 1; }
+    if (lech < 0 || lech > 7) { return false; }
+    return t.indexOf(THU_VI[d.getDay()]) >= 0
+           || new RegExp("\\b" + THU_EN[d.getDay()] + "[a-z]*\\b").test(t);
+  }
+
+  /** Chu se go vao o ngay, theo DUNG kieu o dang hien (``mau``). */
+  function ttVietNgay(o, mau, ngay, thangTruoc) {
+    var d = ngay[0], m = ngay[1], y = ngay[2], ten = THANG_EN[m - 1];
+    function hai(x) { return (x < 10 ? "0" : "") + x; }
+    ten = ten.charAt(0).toUpperCase() + ten.slice(1);
+    if (o.type === "date" || /^\d{4}-/.test(mau)) { return y + "-" + hai(m) + "-" + hai(d); }
+    var vi = /(thg|tháng)/i.exec(mau);
+    if (vi) { return d + " " + vi[1] + " " + m + ", " + y; }
+    if (/^\d{1,2}\s+[a-z]/i.test(mau)) { return d + " " + ten + " " + y; }
+    if (/^\d{1,2}[\/.]/.test(mau) || (!mau && /y{2,4}/i.test(nhanCua(o)))) {
+      return thangTruoc ? hai(m) + "/" + hai(d) + "/" + y : hai(d) + "/" + hai(m) + "/" + y;
+    }
+    return ten + " " + d + ", " + y;
+  }
+
+  function ttVietGio(o, mau, phut) {
+    var h = Math.floor(phut / 60), p = phut % 60, pp = (p < 10 ? "0" : "") + p;
+    if (o.type === "time" || (/\d/.test(mau) && !/[a-z]/i.test(mau))) { return (h < 10 ? "0" : "") + h + ":" + pp; }
+    var vi = /\b(sa|ch)\b/i.test(mau);
+    return (h % 12 || 12) + ":" + pp + " " + (h >= 12 ? (vi ? "CH" : "PM") : (vi ? "SA" : "AM"));
+  }
+
+  /** Giua phan tu KHONG bi thu khac che (buoc cu cua hop soan con nam trong trang). ``cap``: cho
+   *  phep lop phu nam trong phan tu cha toi ngan nay cap (Facebook phu lop hover len chu). */
+  function ttTren(doc, el, cap) {
+    var r = el.getBoundingClientRect(), giua = r.left + r.width / 2;
+    // Buoc cu bi day ra NGOAI man hinh theo chieu ngang: khong phai dang hien, cung khong cuon toi.
+    if (giua < 0 || giua > doc.documentElement.clientWidth) { return false; }
+    try { el.scrollIntoView({ block: "nearest" }); } catch (e) {}
+    r = el.getBoundingClientRect();
+    var x = doc.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    for (var p = el, n = 0; x && p && n <= cap; p = p.parentElement, n++) { if (p.contains(x)) { return true; } }
+    return false;
+  }
+
+  /** Dong "Scheduling options" cua "Reel settings", hoac null. */
+  function ttDongLich(doc) {
+    var els = doc.querySelectorAll(TT_LICH_SEL + ', [role="dialog"] [role="link"], [role="dialog"] [role="listitem"]');
+    for (var i = 0; i < els.length; i++) {
+      var e = els[i];
+      if (ttHien(e) && (TT_LICH_DONG.test(textOf(e)) || TT_LICH_DONG.test(e.getAttribute("aria-label") || ""))
+          && ttTren(doc, e, 0)) { return e; }
+    }
+    // Dong khong mang role nao: bam thang vao chu (tieu de hop ngay/gio cung chu nay -> loai ra).
+    els = doc.querySelectorAll('[role="dialog"] span, [role="dialog"] div');
+    for (i = 0; i < els.length; i++) {
+      e = els[i];
+      if (!e.children.length && ttHien(e) && TT_LICH_DONG.test(textOf(e))
+          && !e.closest('h1, h2, h3, [role="heading"]') && ttTren(doc, e, 3)) { return e; }
+    }
+    return null;
+  }
+
+  /** Ca dong: "Scheduling options  Today at 12:15 PM". */
+  function ttChuDong(el) {
+    var t = "";
+    for (var p = el, n = 0; p && n < 7; p = p.parentElement, n++) {
+      t = String(p.innerText || p.textContent || "").replace(/\s+/g, " ").trim();
+      if (t.replace(TT_LICH_DONG, "").trim().length > 8) { break; }
+    }
+    return t.slice(0, 120);
+  }
+
+  function ttGiaTri(o) { return String((o.tagName === "INPUT" ? o.value : textOf(o)) || "").trim(); }
+
+  /** O ngay (``doc1`` = ttDocNgay) / o gio (ttDocGio) dang hien: theo gia tri, khong co thi theo nhan. */
+  function ttONhap(doc, doc1, nhan) {
+    var els = doc.querySelectorAll('input, [role="dialog"] [role="combobox"]'), theoNhan = null;
+    for (var i = 0; i < els.length; i++) {
+      var o = els[i];
+      if (!ttHien(o) || o.getAttribute("role") === "spinbutton"
+          || /^(hidden|file|checkbox|radio|search)$/.test(o.type || "")) { continue; }
+      if (doc1(ttGiaTri(o)) !== null) { return o; }
+      var bao = o.closest("label"), id = o.getAttribute("aria-labelledby"), lb = id && doc.getElementById(id);
+      if (!theoNhan && o.closest('[role="dialog"]')
+          && (nhan.test(nhanCua(o)) || (bao && nhan.test(textOf(bao))) || (lb && nhan.test(textOf(lb))))) {
+        theoNhan = o;
+      }
+    }
+    return theoNhan;
+  }
+  function ttONgay(doc) { return ttONhap(doc, ttDocNgay, /^(date|ngày)/i) || _oNgay(doc); }
+  function ttOGio(doc) { return ttONhap(doc, ttDocGio, /^(time|giờ|thời gian)/i); }
+
+  /** Khung gio DANG HIEN (khong tinh khung an con sot trong trang). */
+  function ttKhungHien(doc) { var o = ttONgay(doc); return !!o && ttTren(doc, o, 1); }
+
+  /** Bam vao o. O dang bi lich / danh sach xo ra che thi khong dung chuot that (bam nham ngay khac). */
+  function ttBamO(win, doc, o) {
+    if (ttTren(doc, o, 1)) { bamThatVaoO(win, o); } else { bamVaoO(win, o); }
+  }
+
+  function ttGo(win, doc, o, s, lan) {
+    if (o.tagName !== "INPUT") { return; }
+    if (lan % 2 === 0) {
+      try {
+        o.focus(); o.select();
+        if (doc.execCommand("insertText", false, s)) { o.blur(); return; }
+      } catch (e) {}
+    }
+    datNative(win, o, s);
+  }
+
+  /** Dien mot o den khi ``c.dung(o)``: bam vao o -> muc dung co san trong lich / danh sach vua xo ra
+   *  thi bam muc do, khong thi go; doc lai sau 1,5 giay. */
+  function ttDienO(win, doc, c, xong) {
+    var lan = 0;
+    (function thu() {
+      var o = c.tim();
+      if (o && c.dung(o)) {
+        report("tt-lich-o", c.ten + ": '" + ttGiaTri(o) + "'" + (lan ? " (sau " + lan + " lần)" : " (đúng sẵn)"));
+        var bang = doc.querySelector('[role="grid"], [role="listbox"]'), h = null;
+        // Tieu de GAN o nay nhat: bam ra ngoai khung hen gio la no dong mat.
+        for (var p = o.parentElement, n = 0; p && n < 6 && !h; p = p.parentElement, n++) {
+          h = p.querySelector('h1, h2, h3, [role="heading"]');
+        }
+        if (bang && ttHien(bang) && h) { bamVaoO(win, h); }     // dong lich / danh sach con xo
+        win.setTimeout(function () { xong(true); }, 800);
+        return;
+      }
+      if (lan >= 6) {
+        xong(false, "ô " + c.ten + " không nhận '" + c.can + "' sau " + lan + " lần (ô đang là '"
+             + (o ? ttGiaTri(o) : "không thấy ô") + "') [" + (o ? taO(o) : "-") + "]");
+        return;
+      }
+      lan += 1;
+      if (!o) { win.setTimeout(thu, 1500); return; }
+      layLaiTieuDiem(win, doc);
+      ttBamO(win, doc, o);
+      win.setTimeout(function () {
+        var muc = c.muc(), o2 = c.tim() || o;
+        if (muc) { report("tt-lich-chon", c.ten + ": chọn '" + (textOf(muc) || nhanCua(muc)) + "'"); clickIt(win, muc); }
+        else { c.go(o2, lan); }
+        win.setTimeout(thu, 1500);
+      }, 1000);
+    })();
+  }
+
+  /** Muc cuoi (sau nhat) khop ``dung`` trong lich / danh sach dang xo. */
+  function ttMuc(doc, sel, dung) {
+    var els = doc.querySelectorAll(sel), chon = null;
+    for (var i = 0; i < els.length; i++) {
+      if (ttHien(els[i]) && els[i].getAttribute("aria-disabled") !== "true" && dung(els[i])) { chon = els[i]; }
+    }
+    return chon;
+  }
+
+  /** O gio kieu Business Suite: ba o xoay gio / phut / AM-PM. */
+  function ttDienGioXoay(win, doc, phut, xong) {
+    var lan = 0;
+    function doc1() {
+      var g = _oGio(doc), p = _oPhut(doc), b = g && _la12Gio(g) ? _oBuoi(doc) : null;
+      if (!g || !p || (_la12Gio(g) && !b)) { return null; }
+      var h = _spinNow(g), pp = _spinNow(p);
+      if (h === null || pp === null) { return null; }
+      if (b) {
+        var chu = String(b.getAttribute("aria-valuetext") || b.getAttribute("aria-valuenow") || b.value || "");
+        var chieu = /^(pm|ch|1)$/i.test(chu.trim()) ? 12 : (/^(am|sa|0)$/i.test(chu.trim()) ? 0 : null);
+        if (chieu === null) { return null; }
+        h = h % 12 + chieu;
+      }
+      return h * 60 + pp;
+    }
+    (function thu() {
+      var co = doc1();
+      if (co === phut) { report("tt-lich-o", "giờ (ô xoay): đúng"); xong(true); return; }
+      if (lan >= 6) { xong(false, "ô xoay giờ/phút không vào đúng (cần " + phut + " phút, đang " + co + ")"); return; }
+      var g = _oGio(doc), p = _oPhut(doc), h = Math.floor(phut / 60);
+      if (g) { datSpin(win, g, _la12Gio(g) ? (h % 12 || 12) : h); }
+      if (p) { datSpin(win, p, phut % 60); }
+      var b = g && _la12Gio(g) ? _oBuoi(doc) : null;
+      if (b) { _datBuoi(win, b, h >= 12 ? "PM" : "AM", lan % 3); }
+      lan += 1;
+      win.setTimeout(thu, 2000);
+    })();
+  }
+
+  /** Danh dau da gui bai: trang tai lai giua chung thi khong dang lan nua (xem runGroup). */
+  function ttDanhDau(win, cmd) {
+    try { win.sessionStorage.setItem("lvc_tt", String(cmd.ma || "")); } catch (e) {}
+  }
+
+  var TT_CHOT = /^(schedule( for later| post| reel)?|save|done|update|apply|confirm|set|(lên lịch|đặt lịch|hẹn giờ).*|lưu|xong|cập nhật|áp dụng|xác nhận)$/i;
+
+  /** Kieu B: nut chot o ngay / gio -- nut gan o ngay nhat. ``nutMo`` = nut "Schedule" da bam de mo
+   *  khung; chi dung lai no khi chinh no bien thanh nut chot (khong con nut Post nao ben canh). */
+  function ttNutChot(win, doc, nutMo) {
+    function duoc(e) { return ttHien(e) && e.getAttribute("aria-disabled") !== "true" && !e.disabled; }
+    var conPost = ttNutXanh(win, doc).length > 0;
+    for (var p = ttONgay(doc), n = 0; p && p !== doc.body && n < 15; p = p.parentElement, n++) {
+      var els = p.querySelectorAll('[role="button"], button'), chon = null;
+      for (var i = 0; i < els.length; i++) {
+        if (!duoc(els[i]) || (els[i] === nutMo && conPost)) { continue; }
+        var chu = textOf(els[i]) || els[i].getAttribute("aria-label") || "";
+        if (TT_CHOT.test(chu) && (!chon || /schedule|lịch|hẹn/i.test(chu))) { chon = els[i]; }
+      }
+      if (chon) { return chon; }
+    }
+    return null;
+  }
+
+  /** Trong composer co cho nao ghi dung gio hen khong (kieu B, sau khi chot). */
+  function ttThayGio(doc, lich) {
+    var els = doc.querySelectorAll('[role="dialog"] [role="button"], [role="dialog"] span');
+    for (var i = 0; i < els.length; i++) {
+      if (ttHien(els[i]) && ttPhuDeDung(textOf(els[i]), lich)) { return true; }
+    }
+    return false;
+  }
+
+  /** Moi o nhap dang hien (chan doan khi khung hen gio la kieu chua biet). */
+  function ttCacO(doc) {
+    var ra = [], els = doc.querySelectorAll('input, select, [role="combobox"], [role="spinbutton"]');
+    for (var i = 0; i < els.length && ra.length < 25; i++) {
+      if (ttHien(els[i])) { ra.push(taO(els[i]) + " ='" + ttGiaTri(els[i]).slice(0, 40) + "'"); }
+    }
+    return ra.join(" ; ");
+  }
+
+  /** Hen gio cho bai dang soan: bam ``nutMo`` -> dien ngay / gio -> chot -> xong(ok, vi).
+   *  Kieu A dung TRUOC nut dang cuoi cung; kieu B (``kieuB``) thi nut chot co the da gui bai. */
+  function ttHenGio(win, doc, cmd, nutMo, kieuB, xong) {
+    var lich = cmd.lich, ngay = ttDocNgay(lich.ngay), phut = ttDocGio(lich.gio), daXong = false;
+    var mdy = !/^vi/i.test(doc.documentElement.lang || "");
+    function het(ok, vi) { if (!daXong) { daXong = true; xong(ok, vi); } }
+    if (!ngay || !ngay[2] || phut === null) { het(false, "giờ hẹn không hợp lệ: " + lich.ngay + " " + lich.gio); return; }
+    win.setTimeout(function () { het(false, "hẹn giờ quá 2 phút chưa xong"); }, 120000);
+    function ngayDung(o) { return ttCungNgay(ttDocNgay(ttGiaTri(o), mdy), ngay); }
+    function coO() { return ttONgay(doc) && (ttOGio(doc) || _cacSpin(doc).length >= 2); }
+    /** Nhu setTimeout / ttCho nhung loi bat ngo thi bao hong thay vi treo. */
+    function an(f) { return function (x) { if (daXong) { return; } try { f(x); } catch (e) { het(false, String(e)); } }; }
+
+    report("schedule-open", "bấm '" + (kieuB ? textOf(nutMo) : ttChuDong(nutMo)) + "'");
+    clickIt(win, nutMo);
+    ttCho(win, 15, coO, an(function (co) {
+      if (!co) { het(false, "bấm nút hẹn giờ rồi mà không thấy ô ngày / giờ | các ô: " + ttCacO(doc)); return; }
+      win.setTimeout(an(dienNgay), 1500);
+    }));
+
+    function dienNgay() {
+      var dau = ttDocNgay(ttGiaTri(ttONgay(doc)), mdy);
+      ttDienO(win, doc, {
+        ten: "ngày", can: lich.ngay, tim: function () { return ttONgay(doc); }, dung: ngayDung,
+        muc: function () {
+          return ttMuc(doc, '[role="gridcell"], [role="grid"] [role="button"], [role="grid"] td, [role="grid"] button',
+            function (e) { return ttCungNgay(ttDocNgay(e.getAttribute("aria-label") || "", mdy), ngay); });
+        },
+        go: function (o, lan) {
+          // Bam vao thi o hay doi "Dec 11, 2026" -> "12/11/2026": do ra thang truoc hay ngay truoc.
+          var s = /^(\d{1,2})[\/.](\d{1,2})[\/.]/.exec(ttGiaTri(o));
+          if (s && dau && dau[0] !== dau[1]) {
+            if (+s[1] === dau[1] && +s[2] === dau[0]) { mdy = true; }
+            if (+s[1] === dau[0] && +s[2] === dau[1]) { mdy = false; }
+          }
+          ttGo(win, doc, o, ttVietNgay(o, ttGiaTri(o), ngay, mdy), lan);
+        },
+      }, an2(dienGio));
+    }
+    function dienGio() {
+      if (!ttOGio(doc)) { ttDienGioXoay(win, doc, phut, an2(xacNhan)); return; }
+      var mau = ttGiaTri(ttOGio(doc));
+      ttDienO(win, doc, {
+        ten: "giờ", can: lich.gio, tim: function () { return ttOGio(doc); },
+        dung: function (o) { return ttDocGio(ttGiaTri(o)) === phut; },
+        muc: function () {
+          return ttMuc(doc, '[role="option"], [role="menuitem"], [role="menuitemradio"]', function (e) {
+            return textOf(e).length <= 12 && ttDocGio(textOf(e)) === phut; });
+        },
+        go: function (o, lan) { ttGo(win, doc, o, ttVietGio(o, ttGiaTri(o) || mau, phut), lan); },
+      }, an2(xacNhan));
+    }
+    /** ``tiep`` chi chay khi o vua dien da dung. */
+    function an2(tiep) { return function (ok, vi) { if (!ok) { het(false, vi); return; } an(tiep)(); }; }
+
+    function xacNhan() {
+      var o = ttONgay(doc);
+      if (!o || !ngayDung(o)) { het(false, "điền giờ xong thì ô ngày thành '" + (o ? ttGiaTri(o) : "?") + "'"); return; }
+      if (kieuB) {
+        ttCho(win, 15, function () { return ttNutChot(win, doc, nutMo); }, an(function (n) {
+          if (!n) { het(false, "điền xong ngày / giờ mà không thấy nút chốt"); return; }
+          ttDanhDau(win, cmd);
+          var chuNut = textOf(n);
+          clickIt(win, n);
+          het(true, "đã điền " + lich.ngay + " " + lich.gio + ", bấm '" + chuNut + "'");
+        }));
+        return;
+      }
+      function nut() {
+        var n = ttNut(doc, TT_LICH_SAU, TT_LICH_SEL);
+        return n && n.getAttribute("aria-disabled") !== "true" ? n : null;
+      }
+      ttCho(win, 15, nut, an(function (n) {
+        if (!n) { het(false, "không thấy nút 'Schedule for later' bấm được"); return; }
+        report("schedule-confirm", "bấm '" + textOf(n) + "'");
+        clickIt(win, n);
+        var chu = "";
+        ttCho(win, 20, function () {
+          // KHONG doi o ngay bien mat: ve "Reel settings" roi Facebook van giu khung gio an trong
+          // trang (loi that 11/12). Dong nay hien ra lai = da ve.
+          var d = ttDongLich(doc);
+          chu = d ? ttChuDong(d) : chu;
+          return d && ttPhuDeDung(chu, lich);
+        }, an(function (ok) {
+          het(!!ok, ok ? "Facebook ghi '" + chu + "'"
+                       : "cần hẹn " + lich.ngay + " " + lich.gio + " mà Facebook ghi '" + (chu || "(chưa về Reel settings)") + "'");
+        }));
+      }));
+    }
+  }
+
+  //: Bam Dang xong Facebook hay moi chao them ("Speak with people directly" -> nut "Call Now"...).
+  //: Chua tu choi thi bai CHUA duoc gui (nguoi dung 11/12).
+  var TT_TU_CHOI = /^(not now|lúc khác|để sau|không phải bây giờ)$/i;
+
+  /** Nut tu choi cua hop moi chao dang hien, hoac null. */
+  function ttNutTuChoi(doc) { return ttNut(doc, TT_TU_CHOI); }
+
+  /** Bam Next/Tiep den khi gap nut Dang, bam Dang, cho hop soan dong.
+   *  Bai HEN GIO (cmd.lich): hen xong roi bam "Schedule"; KHONG BAO GIO bam "Post". */
   function ttBamDang(win, doc, cmd) {
-    var giay = 0, nghi = 0, daDang = 0, mat = 0, bao = "";
+    var giay = 0, nghi = 0, daDang = 0, mat = 0, bao = "", tuChoi = 0, tuChoiKe = 0;
+    var dangHen = false, daHen = false, thayDang = 0, kieuB = false, daGui = false;
+    function henGio(nutMo, b) {
+      dangHen = true; kieuB = b;
+      ttHenGio(win, doc, cmd, nutMo, b, function (ok, vi) {
+        dangHen = false; nghi = giay + 2;
+        if (!ok) { henHong(vi); return; }
+        daHen = true; report("scheduled", vi);
+        if (b) { daDang = giay; }
+      });
+    }
+    function henHong(vi) {
+      win.clearInterval(t);
+      report("schedule-failed", vi + " — không bấm để tránh đăng sai giờ" + String.fromCharCode(10) + ttDump(win, doc));
+    }
     var t = win.setInterval(function () {
       try {
         giay += 1;
         var spam = canhBaoSpam(doc);
         if (spam) { win.clearInterval(t); report("spam-limit", spam); return; }
+        // Toi da 5 lan: nut "Not now" lac o cho khac cua trang khong duoc giu tool cho mai.
+        var moiChao = daDang && tuChoi < 5 ? ttNutTuChoi(doc) : null;
+        if (moiChao) {
+          mat = 0;                                // hop con do = bai chua gui
+          if (giay >= tuChoiKe) {
+            tuChoi += 1; tuChoiKe = giay + 3;
+            report("tt-tu-choi", "bấm '" + textOf(moiChao) + "' ở hộp mời chào");
+            clickIt(win, moiChao);
+          }
+          return;
+        }
+        if (daDang && kieuB && !daGui && giay - daDang >= 6) {
+          // Kieu B: chot gio xong hoac bai da gui (composer dong), hoac ve lai composer -> phai bam
+          // "Schedule" lan nua. Con nguyen do qua mot phut = CHUA hen duoc, khong tinh la xong.
+          var con = ttNutXanh(win, doc, true);
+          var nutLich = con.filter(function (x) { return TT_LICH_NUT.test(x.chu); })[0];
+          if (nutLich && con.length === 1 && !ttKhungHien(doc) && ttThayGio(doc, cmd.lich)) {
+            daGui = true; daDang = giay; mat = 0;
+            clickIt(win, nutLich.el); report("published", nutLich.chu);
+            return;
+          }
+          if ((con.length || ttKhungHien(doc)) && giay - daDang >= 60) {
+            henHong("đã chốt giờ mà bài vẫn chưa được hẹn");
+            return;
+          }
+        }
         if (daDang) {
-          mat = ttHop(doc, cmd) ? 0 : mat + 1;
+          mat = ttHop(doc, cmd) || (cmd.lich && ttNut(doc, TT_LICH_NUT, TT_LICH_SEL)) ? 0 : mat + 1;
           if (mat >= 3) {
             win.clearInterval(t);
             // Cho them de Facebook gui not bai truoc khi tool dong trinh duyet.
@@ -3269,15 +3700,28 @@ if (typeof sendAsyncMessage === "function") {
           }
           return;
         }
-        if (giay < nghi) { return; }
-        var ds = ttNutXanh(win, doc);
+        if (dangHen || giay < nghi) { return; }
+        var dong = cmd.lich && !daHen ? ttDongLich(doc) : null;
+        if (dong) { henGio(dong, false); return; }
+        var ds = ttNutXanh(win, doc, !!cmd.lich);
+        var lichSan = cmd.lich && !daHen ? ds.filter(function (x) { return TT_LICH_NUT.test(x.chu); })[0] : null;
+        if (lichSan) { henGio(lichSan.el, true); return; }
         if (ds.length) {
           var n = ds[0];
           if (/^(next|tiếp|tiếp tục|continue)$/i.test(n.chu)) {
             report("tt-tiep", "bấm '" + n.chu + "'"); clickIt(win, n.el); nghi = giay + 4; return;
           }
-          if (/^(post|đăng|share|chia sẻ|publish|share now|post now|đăng ngay|chia sẻ ngay)$/i.test(n.chu)) {
-            try { win.sessionStorage.setItem("lvc_tt", String(cmd.ma || "")); } catch (eS) {}
+          var nutCuoi = /^(post|đăng|share|chia sẻ|publish|share now|post now|đăng ngay|chia sẻ ngay)$/i.test(n.chu);
+          if (cmd.lich && nutCuoi) {
+            thayDang = thayDang || giay;
+            if (giay - thayDang >= 20) {
+              henHong(daHen ? "hẹn giờ xong mà nút vẫn là '" + n.chu + "'"
+                            : "đã tới nút '" + n.chu + "' mà không thấy dòng 'Scheduling options'");
+              return;
+            }
+          }
+          if (cmd.lich ? daHen && TT_LICH_NUT.test(n.chu) : nutCuoi) {
+            ttDanhDau(win, cmd);
             clickIt(win, n.el); daDang = giay; report("published", n.chu); return;
           }
         }

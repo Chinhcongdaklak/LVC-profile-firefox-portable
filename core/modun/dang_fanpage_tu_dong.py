@@ -10,9 +10,9 @@ MA = "dang_fanpage_tu_dong"
 
 
 def chay(nc: NguCanh, accs: list, tham_so: dict) -> KetQua:
-    # "page_tt" / "canhan" = dang thang len fanpage / trang ca nhan.
+    # "canhan" = dang thang len trang ca nhan.
     # "lich" = trang dat lich: cung dang len fanpage, chi khac phan gio.
-    return thao_tac_job(nc, tham_so, ("page", "lich", "page_tt", "canhan"))
+    return thao_tac_job(nc, tham_so, ("page", "lich", "canhan"))
 
 
 dang_ky(Modun(ma=MA, ten="📤 Đăng bài fanpage tự động", nhom="dang_bai", chay=chay, can_profile=False,

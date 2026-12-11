@@ -129,7 +129,9 @@ def khoa_trang(cfg: dict, platform: str) -> Optional[tuple]:
     if kind == "canhan":                       # dang thang len trang ca nhan: theo acc
         ids = [str(x) for x in (cfg.get("account_ids") or []) if str(x).strip()]
         return ("canhan", tuple(sorted(ids))) if ids else None
-    return ("page_tt" if kind == "page_tt" else "page", p) if p else None
+    from core.autoup import CACH_TRUC_TIEP
+    thang = kind == "page_tt" or (kind == "page" and cfg.get("method") == CACH_TRUC_TIEP)
+    return ("page_tt" if thang else "page", p) if p else None
 
 
 def xuat_goi(dich: str, nen_tang: dict, *, co_profile: bool = True,
@@ -545,6 +547,7 @@ def _remap_media(item: dict, cu: str, moi: str) -> dict:
 
 
 def _gop_trang(goi: Goi, p: str, nt: NenTang, kh: dict, ban_do: dict, bc: dict) -> None:
+    from core.autoup import loai_trang
     mgr = nt.autoup
     them = kh["trang_them"].get(p) or []
     if mgr is None or not them:
@@ -571,7 +574,7 @@ def _gop_trang(goi: Goi, p: str, nt: NenTang, kh: dict, ban_do: dict, bc: dict) 
     for muc in them:
         raw = copy.deepcopy((t.get("jobs") or {}).get(muc["id"]) or {})
         cfg = raw.setdefault("config", {})
-        kind = str(cfg.get("target_kind") or "page")
+        kind = loai_trang(cfg.get("target_kind"))       # goi cu con loai "page_tt"
         job = mgr.add(name=muc["ten"], kind=kind)
         cfg["enabled"] = False
         f = str(cfg.get("folder") or "")
@@ -608,7 +611,7 @@ def _gop_trang(goi: Goi, p: str, nt: NenTang, kh: dict, ban_do: dict, bc: dict) 
         if tab_cu:
             continue
         for ten in ds or []:
-            mgr.them_nhom(kind, "", ten)
+            mgr.them_nhom(loai_trang(kind), "", ten)
     mgr.save_index()
     try:
         mgr._wire()

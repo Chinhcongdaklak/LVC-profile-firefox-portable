@@ -11,8 +11,10 @@ cũng chỉ được một trong hai.
 import os
 import time
 
-TEN_KHOA = "Local\\LVC.ManagerProfile.MotBan"
-TIEU_DE = "LVC firefox"                  # cửa sổ chính + cổng đăng nhập đều mở đầu bằng chuỗi này
+from core import che_do
+
+TEN_KHOA = "Local\\LVC.ManagerProfile.MotBan" + (".Dev" if che_do.LA_DEV else "")
+TIEU_DE = che_do.tieu_de("LVC firefox")                  # cửa sổ chính + cổng đăng nhập đều mở đầu bằng chuỗi này
 LOI_DA_CO = 183                          # ERROR_ALREADY_EXISTS
 
 _khoa = None                             # giữ handle tới khi tiến trình thoát

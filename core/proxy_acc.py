@@ -147,7 +147,8 @@ def chu_cua(cookie_text="", token=""):
 def cho_request(cookie_text="", token="") -> Optional[dict]:
     """``proxies`` cho MOT request dung phien acc (cookie va/hoac token).
 
-    - Do ra acc -> proxy cua acc do (acc khong dat proxy -> None: trinh duyet cua no cung di thang).
+    - Do ra acc -> proxy cua acc do. Acc khong dat proxy -> HOI nguoi dung (core.hoi_proxy): dong y
+      -> None (di thang), khong -> ``CHAN``.
     - Co dau hieu cua mot acc (c_user / token) ma KHONG do ra acc -> ``CHAN`` (bao loi mang) chu
       khong di bang IP may -- KE CA khi chua nap kho acc (script goi thang core phai ``dat_kho`` /
       ``dang_ky`` truoc).
@@ -155,7 +156,8 @@ def cho_request(cookie_text="", token="") -> Optional[dict]:
     """
     a = chu_cua(cookie_text, token)
     if a is not None:
-        return cua_acc(a)
+        from . import hoi_proxy
+        return cua_acc(a) if hoi_proxy.xin_phep(a) else dict(CHAN)
     if uid_cua(cookie_text) or str(token or "").strip():
         return dict(CHAN)
     return None
@@ -173,9 +175,9 @@ def theo_cookie(cookie_text) -> Optional[dict]:
 
 
 def chon(proxy, cookie_text="") -> Optional[dict]:
-    """Nguoi goi DA BIET acc thi truyen proxy cua no (ke ca proxy rong = acc khong dat proxy);
-    truyen None = chua biet acc -> TU TIM theo cookie (khong do ra thi CHAN)."""
-    if proxy is not None and _la_proxy(proxy):
+    """Nguoi goi DA BIET acc thi truyen proxy cua no. Proxy rong / None -> TU TIM theo cookie:
+    khong do ra acc thi CHAN, acc khong co proxy thi HOI (xem ``cho_request``)."""
+    if proxy is not None and _la_proxy(proxy) and proxy.enabled:
         return proxies(proxy)
     return cho_request(cookie_text)
 

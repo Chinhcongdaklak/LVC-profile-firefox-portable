@@ -18,7 +18,10 @@ def _claim_taskbar_identity() -> None:
     try:
         import ctypes
 
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("LVC.ManagerProfile")
+        from core import che_do
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "LVC.ManagerProfile" + (".Dev" if che_do.LA_DEV else ""))
     except Exception:
         pass
 

@@ -306,8 +306,12 @@ def upload_group(
     dich: str = "",
     url: str = "",
     nhan_ai: bool = False,
+    lich: Optional[dict] = None,
 ) -> str:
     """Dang video vao mot nhom Facebook bang acc da chon.
+
+    ``lich`` (chi khi dang thang len fanpage): hen gio nhu ``upload``; hen khong duoc thi
+    "schedule-failed", KHONG dang ngay thay the.
 
     ``dich`` = "canhan" / "page": dang THANG len trang ca nhan / trang fanpage (xem
     ``upload_truc_tiep``) -- cung o soan bai, khong qua Business Suite.
@@ -335,6 +339,7 @@ def upload_group(
     clear(profile)
     put_command(profile, action="group", path=os.path.abspath(video_path),
                 caption=caption, kind=kind, dich=dich or None,
+                lich=(dict(lich) if lich else None),
                 nhanAi=bool(nhan_ai), ma=str(int(time.time() * 1000)),
                 mime=fbupload.mime_of(video_path),
                 medias=media_items if len(media_items) > 1 else None,
@@ -358,7 +363,7 @@ def upload_group(
             "file-api-error", "attach-error", "file-read-error", "ask-file-error",
             "caption-failed", "no-publish-button", "publish-error", TITLE_LONG_STATE,
             "video-slow", "click-error", "error", "group-join-pending",
-            "audience-failed", "ai-label-failed"}
+            "audience-failed", "ai-label-failed", "schedule-failed"}
     XONG = {"publish-done", "publish-timeout"} if publish else {"caption-filled"}
     HONG = HONG | {LANG_STATE}
 
@@ -423,6 +428,9 @@ def upload_group(
     if dich == "canhan":
         noi("đã đăng lên trang cá nhân")
         return "đã đăng lên trang cá nhân"
+    if lich:
+        noi("Facebook đã nhận lịch")
+        return f"đã đặt lịch đăng {lich.get('ngay', '')} {lich.get('gio', '')}".strip()
     if dich == "page":
         noi("đã đăng thẳng lên fanpage")
         return "đã đăng thẳng lên fanpage"
@@ -485,9 +493,12 @@ CANHAN_URL = "https://www.facebook.com/me"
 def upload_truc_tiep(manager, account, dich: str, page_id: str, video_path: str,
                      caption: str = "", kind: str = "video", publish: bool = True,
                      log: Optional[Callable[[str], None]] = None, timeout: float = 900.0,
-                     medias: Optional[list] = None, nhan_ai: bool = True) -> str:
+                     medias: Optional[list] = None, nhan_ai: bool = True,
+                     lich: Optional[dict] = None) -> str:
     """Dang THANG (khong qua Business Suite) len trang ca nhan (``dich="canhan"``) hoac
-    trang fanpage (``dich="page"``, acc chuyen sang quyen page truoc)."""
+    trang fanpage (``dich="page"``, acc chuyen sang quyen page truoc).
+
+    ``lich`` = {"ngay": "dd/mm/yyyy", "gio": "HH:MM", "hom_nay"} -> HEN GIO thay vi dang ngay."""
     if dich == "page":
         if not str(page_id or "").strip():
             raise BusinessError("Chưa nhập ID fanpage.")
@@ -500,7 +511,7 @@ def upload_truc_tiep(manager, account, dich: str, page_id: str, video_path: str,
         dich, pid, url = "canhan", "", CANHAN_URL
     return upload_group(manager, account, pid, video_path, caption=caption, kind=kind,
                         publish=publish, log=log, timeout=timeout, medias=medias,
-                        random_bg=False, dich=dich, url=url, nhan_ai=nhan_ai)
+                        random_bg=False, dich=dich, url=url, nhan_ai=nhan_ai, lich=lich)
 
 
 def health_check(manager, account, page_id: str, timeout: float = 150.0) -> tuple:

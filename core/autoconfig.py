@@ -446,6 +446,13 @@ def _pref_lines(proxy: Proxy) -> str:
             f'{4 if proxy.scheme == "socks4" else 5});',
             # De proxy phan giai ten mien, tranh ro ri DNS.
             'lockPref("network.proxy.socks_remote_dns", true);',
+            # Xoa proxy HTTP cu con trong prefs.js: Firefox uu tien HTTP hon SOCKS, de sot la
+            # acc van di proxy CU sau khi doi sang SOCKS.
+            'lockPref("network.proxy.http", "");',
+            'lockPref("network.proxy.http_port", 0);',
+            'lockPref("network.proxy.ssl", "");',
+            'lockPref("network.proxy.ssl_port", 0);',
+            'lockPref("network.proxy.share_proxy_settings", false);',
         ]
     else:
         lines += [
@@ -454,6 +461,8 @@ def _pref_lines(proxy: Proxy) -> str:
             f'lockPref("network.proxy.ssl", {json.dumps(proxy.host)});',
             f'lockPref("network.proxy.ssl_port", {proxy.port});',
             'lockPref("network.proxy.share_proxy_settings", true);',
+            'lockPref("network.proxy.socks", "");',
+            'lockPref("network.proxy.socks_port", 0);',
         ]
     lines += [
         "",

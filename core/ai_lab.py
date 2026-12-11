@@ -16,7 +16,7 @@ import shutil
 import time
 from typing import Callable, Optional
 
-from core import ai, fbgroup, fbupload
+from core import ai, che_do, fbgroup, fbupload
 from core.config import TOOL_DIR
 
 LAB_STORE = os.path.join(TOOL_DIR, "data", "ai_lab.json")
@@ -27,7 +27,7 @@ XAO = ("cho", "dang", "da", "loi")
 #: cua ban lan 3 doc len van hop le.
 POST = ("", "gui", "cho", "dang", "da", "loi", "bo_qua", "thu")
 #: Cong BiDi rieng cho tab nay (tab quet bai cu dung 9333) de hai duong khong gianh nhau.
-PORT_MAC_DINH = 9337
+PORT_MAC_DINH = che_do.cong(9337)
 
 
 # ------------------------------------------------------------------ Row

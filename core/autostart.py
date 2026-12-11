@@ -20,6 +20,8 @@ from __future__ import annotations
 import os
 from typing import NamedTuple, Optional
 
+from core import che_do
+
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 #: Firefox dat ten muc theo kieu nay.
 PREFIX = "Mozilla-Firefox-"
@@ -178,6 +180,8 @@ def dang_bat_cung_windows() -> bool:
 
 def bat_cung_windows(bat: bool) -> bool:
     """Bat/tat tool mo cung Windows. Tra True neu ghi/xoa duoc (hoac da dung trang thai)."""
+    if che_do.LA_DEV:
+        return True         # muc Run la cua ban lam viec: ghi/xoa o day la doi ban mo cung may
     try:
         import winreg
     except ImportError:

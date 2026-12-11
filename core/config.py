@@ -7,6 +7,8 @@ import os
 import sys
 from dataclasses import dataclass, asdict, field
 
+from core import che_do
+
 
 def _base_dir() -> str:
     """Thu muc goc de luu du lieu (data/, profile/).
@@ -32,7 +34,7 @@ def _user_data_dir() -> str:
     hoa theo tai khoan (xem core/secret_store.py).
     """
     base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-    return os.path.join(base, "LVC Manager Profile")
+    return os.path.join(base, "LVC Manager Profile" + (" DEV" if che_do.LA_DEV else ""))
 
 
 USER_DATA_DIR = _user_data_dir()

@@ -26,6 +26,7 @@ import time
 from typing import Callable, Optional
 
 from . import autoconfig
+from . import hoi_proxy
 from . import geoip
 from . import locales
 from .config import APP_FOLDER_NAME, LAUNCHER_NAME, Settings
@@ -61,6 +62,14 @@ class ProfileError(RuntimeError):
 
 
 class ProfileManager:
+    #: True (acc Facebook): acc chua co proxy thi hoi nguoi dung truoc khi mo. Acc X / YouTube /
+    #: TikTok dung manager rieng, khong hoi (X co the di qua addon NordVPN).
+    hoi_proxy = False
+
+    def _xin_phep(self, account: Account) -> None:
+        if self.hoi_proxy and not hoi_proxy.xin_phep(account):
+            raise ProfileError(hoi_proxy.ly_do(account))
+
     def __init__(self, settings: Settings, relays: Optional[RelayManager] = None):
         self.settings = settings
         self.relays = relays or RelayManager()
@@ -500,7 +509,7 @@ class ProfileManager:
         self.relays.stop(account.id)
         # Ten cua so lay theo ten thu muc chua profile, de mo nhieu acc cung luc
         # con phan biet duoc cua so nao cua acc nao.
-        autoconfig.install(
+        da_ghi = autoconfig.install(
             self.app_dir(account),
             proxy,
             label=account.folder,
@@ -508,6 +517,10 @@ class ProfileManager:
             use_shim=getattr(self.settings, "use_tz_shim", False),
             user_agent=(account.extra.get("user_agent") or "").strip(),
         )
+        if proxy.enabled and not da_ghi:
+            # Mo tiep la Firefox chay khong proxy -> lo IP may.
+            raise ProfileError(f"Acc {account.id}: không cài được proxy vào Firefox — "
+                               "không mở để tránh lộ IP máy.")
         # Passkey acc dang giu (nhap tu may khac / profile vua tao lai) ma profile chua co -> day vao.
         try:
             from . import passkey
@@ -811,6 +824,7 @@ class ProfileManager:
         mo profile / dang nhap cookie|web / bat chuyen nghiep / dang bai / tao
         fanpage deu tu tao profile khi thieu; da co thi chay binh thuong.
         """
+        self._xin_phep(account)
         if not self.is_installed(account):
             if on_status:
                 on_status(f"Acc {account.id}: chưa có profile — tự tạo trước khi mở...")
@@ -859,6 +873,7 @@ class ProfileManager:
              minh "khong phai nguoi may" bang tay thi trinh duyet tu BACK.)
         Co dung MOT lan (Firefox doc xong la xoa) -> tac vu tu dong sau do chay binh thuong.
         """
+        self._xin_phep(account)
         profile = self.profile_dir(account)
         if self.is_installed(account):
             autoconfig.xoa_lenh_agent(profile)
@@ -882,6 +897,7 @@ class ProfileManager:
         chay JS boc bai nhom. Dong phien cu truoc vi 1 profile chi chay 1 instance.
 
         Acc chua co profile -> tu dong tao truoc khi mo (nhu ``launch``)."""
+        self._xin_phep(account)
         if not self.is_installed(account):
             if on_status:
                 on_status(f"Acc {account.id}: chưa có profile — tự tạo trước khi mở...")

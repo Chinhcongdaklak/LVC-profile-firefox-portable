@@ -267,7 +267,7 @@ def _socket_qua_proxy(host: str, port: int, px, timeout: float):
         ptype = socks.HTTP
     return socks.create_connection(
         (host, port), timeout=timeout, proxy_type=ptype, proxy_addr=px.host, proxy_port=px.port,
-        proxy_username=(px.username or None), proxy_password=(px.password or None), rdns=True)
+        proxy_username=(px.username or None), proxy_password=(px.password or None), proxy_rdns=True)
 
 
 def _doc_imap(tk: TaiKhoanHotmail, access: str, limit: int, px) -> list:

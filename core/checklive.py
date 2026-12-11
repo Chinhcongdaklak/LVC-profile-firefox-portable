@@ -19,10 +19,10 @@ from __future__ import annotations
 
 import json
 import re
-import urllib.error
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Optional
+
+from core import che_do
 
 GRAPH = "https://graph.facebook.com"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -59,19 +59,25 @@ def parse_uids(text: str) -> list:
 
 
 def _fetch_graph(url: str, timeout: float) -> tuple:
-    """(http_status, json_dict). Loi mang -> (0, {'_neterr': ...})."""
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    """(http_status, json_dict). Loi mang -> (0, {'_neterr': ...}).
+
+    BAT BUOC qua proxy cua acc so huu token; khong biet token cua acc nao -> CHAN, khong di IP may.
+    """
+    import requests
+    from urllib.parse import parse_qs, urlsplit
+
+    from core import proxy_acc
+    token = (parse_qs(urlsplit(url).query).get("access_token") or [""])[0]
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status, json.loads(r.read().decode("utf-8", "replace") or "{}")
-    except urllib.error.HTTPError as e:
-        try:
-            body = json.loads(e.read().decode("utf-8", "replace") or "{}")
-        except ValueError:
-            body = {}
-        return e.code, body
-    except Exception as e:  # noqa: BLE001 - loi mang/timeout: bao len tren
-        return 0, {"_neterr": f"{type(e).__name__}: {e}"[:150]}
+        r = requests.get(url, headers={"User-Agent": UA}, timeout=timeout,
+                         proxies=proxy_acc.theo_token(token))
+    except requests.RequestException as e:      # khong ghi str(e): trong do co token
+        return 0, {"_neterr": f"lỗi mạng: {type(e).__name__}"}
+    try:
+        body = r.json()
+    except ValueError:
+        body = {}
+    return r.status_code, body if isinstance(body, dict) else {}
 
 
 def phan_loai(status: int, body: dict) -> tuple:
@@ -154,7 +160,7 @@ def kiem_token(token: str, *, timeout: float = 15.0,
     return False, (err.get("message") or body.get("_neterr") or "token không dùng được")[:150]
 
 
-def derive_token(manager, account, *, port: int = 9357,
+def derive_token(manager, account, *, port: int = che_do.cong(9357),
                  log: Optional[Callable[[str], None]] = None) -> str:
     """Best-effort: mo acc da dang nhap, lay access token trong phien de check.
 
@@ -189,7 +195,9 @@ def derive_token(manager, account, *, port: int = 9357,
         time.sleep(6)
         raw = bidi.run_js(port, grab, timeout=60)
         toks = json.loads(raw) if raw.strip().startswith("[") else []
+        from core import proxy_acc
         for t in toks:
+            proxy_acc.dang_ky_token(t, account)     # de lenh kiem di qua proxy cua acc nay
             ok, _ = kiem_token(t)
             if ok:
                 noi(f"lấy được token từ acc {account.id}")

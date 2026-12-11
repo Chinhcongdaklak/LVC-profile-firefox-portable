@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import threading
 import time
 from dataclasses import dataclass, field, asdict
@@ -186,6 +185,58 @@ class Account:
                 extra.pop(source, None)
 
 
+#: So lan / khoang cach thu lai khi OneDrive, phan mem diet virus dang giu file trong choc lat.
+_SO_LAN_THU = 10
+_CHO_THU = 0.2
+
+
+def _thu_lai(viec):
+    for con in range(_SO_LAN_THU - 1, -1, -1):
+        try:
+            return viec()
+        except PermissionError:
+            if not con:
+                raise
+            time.sleep(_CHO_THU)
+
+
+def _doc_json(duong: str):
+    """Doc JSON. Noi dung hong -> ValueError; bi khoa -> OSError (hai viec KHAC nhau)."""
+    def doc():
+        with open(duong, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    return _thu_lai(doc)
+
+
+def _ghi_json(duong: str, payload: dict) -> None:
+    """Ghi nguyen khoi: file tam -> ep xuong dia -> os.replace. Mat dien giua chung van con file cu.
+
+    Khong dung shutil.move: tren Windows, dich da ton tai thi no CHEP DE tung phan -> tat may dung
+    luc do la file cut.
+    """
+    temp = f"{duong}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        with open(temp, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=2)
+            fh.flush()
+            os.fsync(fh.fileno())
+        _thu_lai(lambda: os.replace(temp, duong))
+    finally:
+        if os.path.exists(temp):
+            os.remove(temp)
+
+
+def _cat_rieng(duong: str) -> str:
+    """Doi ten file hong de giu lai, tra duong dan moi."""
+    goc = f"{duong}.hong-{time.strftime('%Y%m%d-%H%M%S')}"
+    moi, n = goc, 1
+    while os.path.exists(moi):
+        n += 1
+        moi = f"{goc}-{n}"
+    _thu_lai(lambda: os.replace(duong, moi))
+    return moi
+
+
 class AccountStore:
     """Danh sach acc, luu ra file JSON canh tool."""
 
@@ -198,42 +249,77 @@ class AccountStore:
         # Danh sach nhom nguoi dung tu tao. Phai luu rieng chu khong suy ra tu acc,
         # neu khong nhom vua tao ma chua co acc nao se bien mat ngay.
         self.group_names: list[str] = []
+        #: Loi can bao nguoi dung luc mo tool (file hong, da khoi phuc...). Rong = binh thuong.
+        self.canh_bao = ""
         self.load()
 
     # ---- doc/ghi ------------------------------------------------------
     def load(self) -> None:
-        if not os.path.isfile(self.path):
-            self.accounts = []
-            self.group_names = []
+        """Doc danh sach. File hong / mat -> lay tu ban sao ``.bak``; KHONG BAO GIO am tham mo len
+        danh sach rong, vi lan luu ke tiep se ghi de mat het acc. File dang bi chuong trinh khac
+        khoa -> nem OSError (tool khong mo con hon mat du lieu).
+        """
+        self.accounts, self.group_names, self.canh_bao = [], [], ""
+        ban_sao = self.path + ".bak"
+        ten = os.path.basename(self.path)
+        co_file = os.path.isfile(self.path)
+        if co_file:
+            try:
+                self._nap(_doc_json(self.path))
+            except ValueError:
+                giu = _cat_rieng(self.path)
+                self.canh_bao = f"File {ten} bị hỏng. Bản hỏng được giữ lại ở:\n{giu}\n\n"
+            else:
+                if not os.path.isfile(ban_sao):
+                    self._luu_ban_sao()
+                return
+        if not os.path.isfile(ban_sao):
+            if co_file:
+                self.canh_bao += ("Không có bản sao để khôi phục nên danh sách acc đang trống. "
+                                  "Đừng xoá file trên.")
             return
         try:
-            with open(self.path, "r", encoding="utf-8") as fh:
-                raw = json.load(fh)
-        except (OSError, ValueError):
-            self.accounts = []
-            self.group_names = []
+            self._nap(_doc_json(ban_sao))
+        except ValueError:
+            giu = _cat_rieng(ban_sao)
+            self.canh_bao += (f"Bản sao cũng hỏng, được giữ lại ở:\n{giu}\n\n"
+                              "Danh sách acc đang trống. Đừng xoá các file này.")
             return
-        items = raw.get("accounts", raw) if isinstance(raw, dict) else raw
+        self.canh_bao = ((self.canh_bao or f"Không thấy file {ten}.\n\n")
+                         + f"Đã khôi phục {len(self.accounts)} acc từ bản sao lưu gần nhất.")
+        self.save()
+
+    def _nap(self, raw) -> None:
+        """Do JSON da doc vao bo nho. Sai cau truc -> ValueError, khong doi gi."""
+        items = raw.get("accounts") if isinstance(raw, dict) else raw
+        stored = raw.get("groups") or [] if isinstance(raw, dict) else []
+        if not isinstance(items, list) or not isinstance(stored, list):
+            raise ValueError("sai cấu trúc")
         self.accounts = [Account.from_dict(item) for item in items if isinstance(item, dict)]
-        stored = raw.get("groups", []) if isinstance(raw, dict) else []
         self.group_names = [
             str(name).strip() for name in stored if str(name).strip()
         ]
 
+    def _luu_ban_sao(self, payload: Optional[dict] = None) -> None:
+        """Ghi ``.bak``. Hong cung khong sao: file chinh da luu xong."""
+        try:
+            _ghi_json(self.path + ".bak", payload or self._payload())
+        except OSError:
+            pass
+
+    def _payload(self) -> dict:
+        return {
+            "version": 1,
+            "groups": self.group_names,
+            "accounts": [a.to_dict() for a in self.accounts],
+        }
+
     def save(self) -> None:
         with self._save_lock:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
-            payload = {
-                "version": 1,
-                "groups": self.group_names,
-                "accounts": [a.to_dict() for a in self.accounts],
-            }
-            # File tam RIENG moi luong (pid+ident) -> hai luong khong ghi de file tam
-            # cua nhau, roi doi ten de khong mat du lieu neu tool bi tat giua chung.
-            temp = f"{self.path}.{os.getpid()}.{threading.get_ident()}.tmp"
-            with open(temp, "w", encoding="utf-8") as fh:
-                json.dump(payload, fh, ensure_ascii=False, indent=2)
-            shutil.move(temp, self.path)
+            payload = self._payload()
+            _ghi_json(self.path, payload)
+            self._luu_ban_sao(payload)
 
     # ---- truy van -----------------------------------------------------
     def __iter__(self) -> Iterator[Account]:

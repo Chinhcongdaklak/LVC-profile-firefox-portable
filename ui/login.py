@@ -21,6 +21,7 @@ from typing import Callable, Optional
 
 import customtkinter as ctk
 
+from core import che_do
 from core import config
 from core import licensing
 from core.licensing import LicenseClient, Vault
@@ -35,7 +36,7 @@ class LoginWindow(ctk.CTkToplevel):
 
     def __init__(self, parent) -> None:
         super().__init__(parent)
-        self.title("LVC firefox - Đăng nhập")
+        self.title(che_do.tieu_de("LVC firefox - Đăng nhập"))
         self.geometry("520x560")
         self.resizable(False, False)
         self._set_icon()

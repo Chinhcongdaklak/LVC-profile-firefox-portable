@@ -30,11 +30,13 @@ import os
 import time
 from typing import Callable, Optional
 
+from core import che_do
+
 #: Trang tao page. FB tu chuyen sang luong "New Pages" hien hanh.
 CREATE_URL = "https://www.facebook.com/pages/creation/"
 
 #: Cong debug rieng cho tao page (khac cong quet nhom 9333 de khong dam nhau).
-DEBUG_PORT = 9366
+DEBUG_PORT = che_do.cong(9366)
 
 
 class CreatePageError(Exception):

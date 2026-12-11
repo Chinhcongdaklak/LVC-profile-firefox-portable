@@ -88,7 +88,8 @@ def parse(text: str, default_scheme: str = "http") -> Proxy:
         creds, _, text = text.rpartition("@")
         username, _, password = creds.partition(":")
 
-    parts = [p for p in text.strip().strip("/").split(":") if p != ""]
+    # Cat toi da 3 lan: mat khau duoc phep co dau ':'.
+    parts = [p for p in text.strip().strip("/").split(":", 3) if p != ""]
     if len(parts) == 4 and not username:
         host, port, username, password = parts
     elif len(parts) >= 2:
@@ -98,6 +99,9 @@ def parse(text: str, default_scheme: str = "http") -> Proxy:
 
     if not port.isdigit():
         raise ValueError(f"Cổng proxy không hợp lệ: {port!r}")
+    # Cong 0 bi coi la "khong proxy", cong qua lon thi Firefox bo qua -> ca hai deu di bang IP may.
+    if not 1 <= int(port) <= 65535:
+        raise ValueError(f"Cổng proxy phải từ 1 đến 65535: {port!r}")
 
     if scheme not in SCHEMES:
         scheme = default_scheme
@@ -133,6 +137,9 @@ def build_user_js(proxy: Proxy, listen_port: int = 0, extra: Optional[dict] = No
         prefs["network.proxy.share_proxy_settings"] = True
     elif proxy.enabled:
         prefs["network.proxy.type"] = 1
+        # Ban du phong cua mozilla.cfg: proxy chet cung khong roi ve IP may.
+        prefs["network.proxy.failover_direct"] = False
+        prefs["media.peerconnection.enabled"] = False
         if proxy.is_socks:
             prefs["network.proxy.socks"] = proxy.host
             prefs["network.proxy.socks_port"] = proxy.port

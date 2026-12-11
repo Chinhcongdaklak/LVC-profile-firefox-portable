@@ -139,6 +139,21 @@ def _app_dir(manager, account) -> str:
         return ""
 
 
+def _ho_so(manager, account, chot: str, r: Optional[dict]) -> None:
+    """Luu anh man hinh + nhat ky agent cua mot lan hong vao data/hoso-loi.
+
+    X doi giao dien khong bao truoc, dong Firefox roi la het dau vet -> goi TRUOC khi dong.
+    Viec phu: hong cung khong duoc keo do viec dang.
+    """
+    from . import evidence
+    try:
+        dong = "\n".join(str(x) for x in ((r or {}).get("log") or []))
+        evidence.capture(manager.profile_dir(account), _app_dir(manager, account),
+                         f"x-{account.id}-{chot}", f"{chot}\n{dong}", files=[CMD_NAME, RESULT_NAME])
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def upload(manager, account, path: str, caption: str, *,
            timeout: float = 40 * 60.0, thu: bool = False, lich: Optional[dict] = None,
            url: str = "", log: Optional[Callable[[str], None]] = None) -> str:
@@ -193,6 +208,8 @@ def upload(manager, account, path: str, caption: str, *,
     states: set = set()
     _seen: set = set()
     chot = None
+    r: Optional[dict] = None
+    buoc_cuoi = ""
     try:
         app_dir = _app_dir(manager, account)
         canh_ff = procutil.CanhTrinhDuyet(app_dir)
@@ -202,6 +219,7 @@ def upload(manager, account, path: str, caption: str, *,
             if r:
                 st = r.get("state")
                 det = "" if r.get("detail") is None else str(r.get("detail"))
+                buoc_cuoi = f"{st}: {det[:100]}" if det else str(st)
                 if st == "seen":
                     key = "seen|" + det
                     if key not in _seen:
@@ -228,6 +246,8 @@ def upload(manager, account, path: str, caption: str, *,
             time.sleep(0.8)
         if chot is None:
             chot = ket_luan(states, het_gio=True)
+        if chot in HONG + (BROWSER_GONE, "het-gio"):
+            _ho_so(manager, account, chot, r)
     finally:
         try:
             manager.close(account, wait=10.0)
@@ -236,6 +256,11 @@ def upload(manager, account, path: str, caption: str, *,
         _clear(profile)
 
     ten = os.path.basename(path)
+    if chot == "no-composer" and not url:
+        # /home co luc khong ve o soan (X doi giao dien). CHUA bam gi nen mo lai la an toan.
+        noi(f"[{account.id}] /home không có ô soạn bài — thử lại trên /compose/post")
+        return upload(manager, account, path, caption, timeout=timeout, thu=thu, lich=lich,
+                      url=X_COMPOSE_URL, log=log)
     if chot == "dry-done":
         return chi_tiet.get("dry-done", "")          # che do THU: JSON {lan, lan_dien, noi_dung}
     if chot == "post-done":
@@ -279,14 +304,15 @@ def upload(manager, account, path: str, caption: str, *,
             f"{STUCK_MARK} — chờ {CHO_UPLOAD_PHUT} phút nút Post vẫn chưa bật (mạng yếu / video xử lý quá lâu)"
             + (f", lần cuối {pt}" if pt else "") + ".")
     if chot == BROWSER_GONE:
-        raise fbupload.UploadError("Trình duyệt bị đóng giữa chừng khi đang đăng.")
+        raise fbupload.UploadError("Trình duyệt bị đóng giữa chừng khi đang đăng (đang ở bước: "
+                                   f"{buoc_cuoi or 'mở trang, agent chưa báo gì'}).")
     if chot in ("post-error",):
         raise fbupload.UploadError("X báo lỗi sau khi bấm Đăng — kiểm tra tường acc "
                                    "trước khi đăng lại kẻo trùng.")
     if chot in ("no-composer",):
         raise fbupload.UploadError(
-            "Không thấy ô soạn bài trên x.com/home (X đổi giao diện hoặc trang "
-            "chưa tải xong) — xem nhật ký 'seen' để chỉnh selector.")
+            "Không thấy ô soạn bài trên x.com (đã thử cả /home lẫn /compose/post) — X đổi giao diện "
+            "hoặc trang chưa tải xong. Ảnh màn hình nằm trong data/hoso-loi.")
     if chot in ("file-error", "text-error"):
         raise fbupload.UploadError(f"Lỗi thao tác composer: {chot} — xem nhật ký.")
     raise fbupload.UploadError("Hết giờ chờ mà chưa đăng xong "

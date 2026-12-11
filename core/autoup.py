@@ -285,9 +285,18 @@ def parse_group_id(text: str) -> str:
     return raw.split("/")[-1].split("?")[0]
 
 
-#: Kieu trang DANG THANG (khong qua Business Suite, dung o soan "Ban dang nghi gi?"):
-#: "page_tt" = len trang fanpage (acc chuyen sang quyen Page), "canhan" = len trang ca nhan acc.
-KIND_TRUC_TIEP = ("page_tt", "canhan")
+#: Kieu trang LUON dang thang (khong qua Business Suite, dung o soan "Ban dang nghi gi?"):
+#: "canhan" = len trang ca nhan acc. Fanpage ("page") thi dang thang khi bat Gan nhan AI.
+KIND_TRUC_TIEP = ("canhan",)
+#: Cach dang cua trang "page" / "lich" khi bat Gan nhan AI: dang thang len fanpage. Gan nhan AI chi lam
+#: duoc khi dang thang, nen hai viec nay la MOT cong tac.
+CACH_TRUC_TIEP = "truc_tiep"
+
+
+def loai_trang(kind) -> str:
+    """Loai trang hien hanh. "page_tt" (tab "Trực tiếp fanpage" cu) da gop vao "page"."""
+    kind = str(kind or "page")
+    return "page" if kind == "page_tt" else kind
 
 
 @dataclass
@@ -326,7 +335,8 @@ class AutoUpConfig:
     #: Trang DAT LICH: mui gio DONG HO TRINH DUYET cua acc dang bai. Rong = TU DONG
     #: (lay theo proxy cua acc; khong co thi dung dong ho may).
     mui_gio_acc: str = ""
-    #: Gan nhan AI vao bai -- chi dung cho trang dang THANG (KIND_TRUC_TIEP).
+    #: Gan nhan AI vao bai -- chi dung cho trang dang THANG. Trang "page" / "lich": DUNG xet truong nay ma
+    #: xet ``is_truc_tiep`` -- file cu luu san True cho moi trang du chua ai bat.
     nhan_ai: bool = True
     #: Nhom se dang vao (khi target_kind = "group"). Nhan ca id lan link.
     group_id: str = ""
@@ -352,7 +362,7 @@ class AutoUpConfig:
     auto_xao: bool = False
     #: Khi dang: CHI dang bai da xao xong (bo qua bai chua/loi xao).
     only_post_xao: bool = False
-    #: "api" hoac "browser".
+    #: "browser" (Business Suite), "api" (Graph), hoac CACH_TRUC_TIEP (Gan nhan AI, loai "page" va "lich").
     method: str = "browser"
     #: "list" = theo danh sach moc gio; "delay" = cu cach nhau bao nhieu phut.
     schedule_mode: str = "list"
@@ -400,8 +410,10 @@ class AutoUpConfig:
 
     @property
     def is_truc_tiep(self) -> bool:
-        """Dang THANG len trang (khong qua Business Suite): "page_tt" fanpage, "canhan" acc ca nhan."""
-        return self.target_kind in KIND_TRUC_TIEP
+        """Dang THANG len trang (khong qua Business Suite): trang ca nhan, hoac fanpage
+        (dang ngay / dat lich) bat nhan AI."""
+        return (self.target_kind in KIND_TRUC_TIEP
+                or (self.target_kind in ("page", "lich") and self.method == CACH_TRUC_TIEP))
 
     @property
     def is_canhan(self) -> bool:
@@ -427,6 +439,10 @@ class AutoUpConfig:
             raw["page_id"] = str(dau.get("page_id") or "")
             raw["page_name"] = str(dau.get("page_name") or "")
             raw["token"] = str(dau.get("token") or "")
+        if raw.get("target_kind") == "page_tt":
+            # Tab "Trực tiếp fanpage" cu -> trang Cong khai; dang bat nhan AI thi van dang thang.
+            raw["method"] = CACH_TRUC_TIEP if raw.get("nhan_ai", True) else "browser"
+            raw["target_kind"] = loai_trang("page_tt")
         known = {k: v for k, v in raw.items() if k in cls.__dataclass_fields__}
         return cls(**known)
 
@@ -1598,7 +1614,9 @@ class AutoUploader:
             _utc2, gio_may = ld.quy_doi(ben_do, tz_page, may)
         except ld.LichError:
             return None
-        return {"ngay": gio_tr.strftime("%d/%m/%Y"), "gio": gio_tr.strftime("%H:%M"),
+        # "hom_nay" theo dong ho trinh duyet: de agent hieu dong "Today at ..." cua Facebook.
+        return {"hom_nay": now.astimezone(tz_tr).strftime("%d/%m/%Y"),
+                "ngay": gio_tr.strftime("%d/%m/%Y"), "gio": gio_tr.strftime("%H:%M"),
                 "ben_do": ben_do.strftime("%d/%m %H:%M"),
                 "gio_may": gio_may.strftime("%d/%m %H:%M"),
                 "mui_gio_trinh_duyet": mui_gio_trinh_duyet or "",
@@ -1845,7 +1863,10 @@ class AutoUploader:
         Nhom: "auto" -- tu nhan dien tung file (video/anh/text), khong bat nguoi
         dung chon. Fanpage: qua Business Suite chi dang video.
         X: composer x.com nhan ca video / anh / bai chi chu -> cung "auto".
+        DAT LICH tren Facebook: chi video, ke ca khi dang thang.
         """
+        if self.platform != "x" and self.config.is_lich:
+            return "video"
         if self.config.is_group or self.config.is_truc_tiep or self.platform == "x":
             return "auto"
         return "video"
@@ -2626,7 +2647,16 @@ KHAM_ID = "__kham__"
 TAB_MAC_DINH = ""
 #: Ten tab mac dinh theo loai trang.
 TEN_TAB_MAC_DINH = {"page": "Công khai", "lich": "Đặt lịch", "group": "Nhóm",
-                    "page_tt": "Trực tiếp fanpage", "canhan": "Trực tiếp cá nhân"}
+                    "canhan": "Trực tiếp cá nhân"}
+
+
+def mac_dinh_lich(c: "AutoUpConfig") -> None:
+    """Mac dinh trang dat lich: bat dau 9h, chay kieu "cach N phut" = 30 phut, va dien san
+    danh sach gio dat lich video (nguoi dung chot 2026-09-24)."""
+    c.gio_bat_dau = GIO_BAT_DAU_MAC_DINH
+    c.schedule_mode = "delay"
+    c.delay_minutes = DELAY_LICH_MAC_DINH
+    c.khung_lich = [{"chay": "", "dang": g} for g in GIO_DAT_LICH_MAC_DINH]
 
 
 def khoa_nhom(kind: str, tab_id: str) -> str:
@@ -2720,11 +2750,14 @@ class AutoUpManager:
                 self.cach_tab_phut = CACH_TAB_MAC_DINH
             self.canary_day = str(muc.get("canary_day") or "")
             self.tabs = [{"id": str(t.get("id") or ""), "ten": str(t.get("ten") or ""),
-                          "kind": str(t.get("kind") or "page")}
+                          "kind": loai_trang(t.get("kind"))}
                          for t in (muc.get("tabs") or [])
                          if isinstance(t, dict) and t.get("id")]
-            self.nhom_ds = {str(k): [str(x) for x in (v or []) if str(x).strip()]
-                            for k, v in (muc.get("nhom") or {}).items() if k}
+            self.nhom_ds = {}
+            for k, v in (muc.get("nhom") or {}).items():
+                loai, _, tab = str(k).partition("|")
+                ds = self.nhom_ds.setdefault(f"{loai_trang(loai)}|{tab}", [])
+                ds += [x for x in map(str, v or []) if x.strip() and x not in ds]
             muc = muc.get("jobs") or []
         if muc is None:
             # Chua co file danh sach: ban cu chi co mot cong viec trong autoup.json.
@@ -2925,6 +2958,50 @@ class AutoUpManager:
         job.save()
         return True
 
+    # ---- chuyen trang giua Cong khai va Dat lich ---------------------
+    def doi_loai(self, job_id: str, kind: str, tab_id: str = TAB_MAC_DINH,
+                 chep: bool = False) -> str:
+        """Chuyen (``chep`` = tao ban sao) mot trang giua "page" va "lich". "" = xong, khac = ly do.
+
+        Giu acc, fanpage, thu muc video, cach dang, so bai da dang. TAT tu dong dang: hai loai
+        dung gio khac nhau, nguoi dung phai xem lai gio roi moi bat.
+        """
+        job = self.get(job_id)
+        if job is None:
+            return "trang không còn trong danh sách"
+        if {job.config.target_kind, kind} != {"page", "lich"} or not self.co_tab(tab_id, kind):
+            return "chỉ chuyển được giữa Công khai và Đặt lịch"
+        if chep:
+            moi = self.add(job.name, kind=kind)
+            moi.config = AutoUpConfig.from_dict(job.config.to_dict())
+            self._sang_loai(moi.config, kind, tab_id)
+            moi.save()
+            return ""
+        with self._guard:              # vong lap giao viec cung xet trong khoa nay
+            # Dang dang do ma doi loai thi bai dang HEN GIO se bi dang NGAY.
+            if job.busy or job._acc_dang or job_id in self._queued:
+                return "đang đăng bài hoặc đang chờ tới lượt"
+            tu = job.config.target_kind
+            self._sang_loai(job.config, kind, tab_id)
+        job.stop()
+        job._lich_chay, job._lich_ngay_lech, job._slot_fails = None, 0, 0
+        job.note(f"Chuyển từ {TEN_TAB_MAC_DINH[tu]} sang {TEN_TAB_MAC_DINH[kind]} — tự động đăng "
+                 "đang tắt, xem lại giờ đăng rồi hãy bật.")
+        job.save()
+        return ""
+
+    @staticmethod
+    def _sang_loai(c: "AutoUpConfig", kind: str, tab_id: str) -> None:
+        c.enabled = False
+        c.target_kind, c.tab_id, c.nhom = kind, tab_id or TAB_MAC_DINH, ""
+        if kind == "page":
+            # Trang lich hay chay kieu "cach N phut": giu nguyen thi bat Cong khai la dang LIEN.
+            c.schedule_mode = "list"
+        elif not c.khung_lich:
+            mac_dinh_lich(c)
+        else:                          # truoc do da tung la trang dat lich
+            c.schedule_mode = "list" if any(k.get("chay") for k in c.khung_lich) else "delay"
+
     # ---- nhom trang trong MOT tab ------------------------------------
     def cac_nhom(self, kind: str, tab_id: str = TAB_MAC_DINH) -> list:
         """Ten cac nhom cua mot tab, theo thu tu nguoi dung tao.
@@ -3005,13 +3082,7 @@ class AutoUpManager:
                            platform=self.platform)
         job.config.target_kind = kind if kind in ("group", "lich") + KIND_TRUC_TIEP else "page"
         if job.config.is_lich:
-            # Mac dinh trang dat lich: bat dau 9h, chay kieu "cach N phut" = 30 phut,
-            # va dien san danh sach gio dat lich video (nguoi dung chot 2026-09-24).
-            job.config.gio_bat_dau = GIO_BAT_DAU_MAC_DINH
-            job.config.schedule_mode = "delay"
-            job.config.delay_minutes = DELAY_LICH_MAC_DINH
-            job.config.khung_lich = [{"chay": "", "dang": g}
-                                     for g in GIO_DAT_LICH_MAC_DINH]
+            mac_dinh_lich(job.config)
         self.jobs.append(job)
         job.save()
         self.save_index()
@@ -3207,6 +3278,7 @@ class AutoUpManager:
     def _kham_that(self) -> None:
         job = next((j for j in self.jobs
                     if j.config.enabled and j.config.target_kind in ("page", "lich")
+                    and not j.config.is_truc_tiep      # kham bang Business Suite
                     and j.accounts()), None)
         if job is None or self.canary is None:
             return

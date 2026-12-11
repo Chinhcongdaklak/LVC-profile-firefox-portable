@@ -50,7 +50,7 @@ def check_cookie(cookie_header: str, proxy: Proxy, timeout: float = 20.0) -> tup
     """
     if not cookie_header or "c_user=" not in cookie_header:
         return ("Die", "cookie thiếu c_user")
-    opener = _opener(proxy)
+    opener = _opener(proxy, cookie_header)
     try:
         html = _fetch(opener, MBASIC + "/home.php", cookie_header, timeout)
     except urllib.error.HTTPError as exc:
@@ -163,7 +163,7 @@ def read_fb_cookies(profile_dir: str) -> str:
     return "; ".join(parts)
 
 
-def _opener(proxy: Proxy) -> urllib.request.OpenerDirector:
+def _opener(proxy: Proxy, cookie: str = "") -> urllib.request.OpenerDirector:
     """Opener di qua proxy cua acc. SOCKS: urllib khong ho tro -> CHAN (khong roi ve IP may)."""
     from . import proxy_acc
     handlers = []
@@ -173,6 +173,8 @@ def _opener(proxy: Proxy) -> urllib.request.OpenerDirector:
                                "dừng lại để không lộ IP máy.")
         url = proxy_acc.url(proxy)          # ten/mat khau da ma hoa (mat khau co '#')
         handlers.append(urllib.request.ProxyHandler({"http": url, "https": url}))
+    elif proxy_acc.chon(proxy, cookie):     # CHAN: khong do ra acc, hoac nguoi dung khong cho chay
+        raise FbGroupError("Acc chưa có proxy — không tải để tránh lộ IP máy.")
     return urllib.request.build_opener(*handlers)
 
 
@@ -742,7 +744,7 @@ def download_all(posts: list[Post], profile_dir: str, proxy: Proxy,
     except FbGroupError:
         cookie = ""
     cookiefile = netscape_cookiefile(profile_dir)   # cho yt-dlp tai video nhom
-    opener = _opener(proxy)
+    opener = _opener(proxy, cookie)
     for i, post in enumerate(posts, start=1):
         if on_status:
             on_status(f"Đang tải media bài {i}/{len(posts)}...")
@@ -790,7 +792,7 @@ def scan_group_mbasic(
 
     gid = group_id_from_url(group_url)
     cookie = read_fb_cookies(profile_dir)
-    opener = _opener(proxy)
+    opener = _opener(proxy, cookie)
     now = time.strftime("%Y-%m-%d %H:%M")
     url = f"{MBASIC}/groups/{gid}"
     group_ref = f"{MBASIC}/groups/{gid}"

@@ -1,6 +1,17 @@
-customtkinter>=5.2.2
+# Giao dien. Ghim <6: tool viet va kiem tren ban 5.x.
+customtkinter>=5.2.2,<6
 # Icon cua so + logo tren thanh tieu de (ui/app.py, ui/login.py).
 pillow>=10.0
 # Dang nhap tai khoan / kich hoat key tool (core/licensing.py).
 requests>=2.31
 cryptography>=42.0
+# Dieu khien Firefox qua WebDriver BiDi (core/bidi.py, core/fbgroup.py).
+websockets
+# Tai video FB/YouTube/TikTok (core/download.py).
+yt-dlp
+# Doc Hotmail/mail qua proxy SOCKS (core/hotmail.py, core/proxy_acc.py).
+PySocks
+# Kho mui gio IANA - Windows khong co san (lich dang).
+tzdata
+# Dang nhap Hotmail qua trinh duyet (core/rhm/auto_login.py). Can them thu muc chromium_126.
+playwright
