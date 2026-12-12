@@ -36,6 +36,7 @@ Chạy tay:  python capnhat.py            (có cửa sổ)
 """
 
 import hashlib
+import http.client
 import json
 import os
 import shutil
@@ -57,6 +58,7 @@ TEN_TEP_PHAT_HANH = "LVC.firefox.exe"
 TEN_EXE_CU = ("LVC Manager Profile.exe",)
 TEN_MO_TA = "capnhat.json"
 TEN_FILE_PHIEN_BAN = "phien_ban.txt"
+TEN_UPDATER = "LVCProfileUpdate.exe"
 API = "https://api.github.com/repos/%s/releases/latest" % KHO
 UA = "LVCProfileUpdate"
 
@@ -105,11 +107,12 @@ def phien_ban_dang_cai(goc):
         return "0.0.0"
 
 
-def _mo(url, nhi_phan=False, timeout=30):
-    """Gọi HTTP có User-Agent (GitHub BẮT BUỘC) và chịu được máy thiếu chứng chỉ."""
+def _mo(url, nhi_phan=False, timeout=30, dau=None):
+    """Gọi HTTP có User-Agent (GitHub BẮT BUỘC) và chịu được máy thiếu chứng chỉ. `dau` = header thêm."""
     req = urllib.request.Request(url, headers={
         "User-Agent": UA,
         "Accept": "application/vnd.github+json" if not nhi_phan else "application/octet-stream",
+        **(dau or {}),
     })
     try:
         return urllib.request.urlopen(req, timeout=timeout)
@@ -126,11 +129,11 @@ def _mo(url, nhi_phan=False, timeout=30):
 
 
 # ══════════════════════════════════════════════════════ hỏi bản mới nhất
-def hoi_ban_moi():
-    """-> (phiên bản, url tải, dung lượng, sha256, ghi chú) hoặc ném RuntimeError."""
+def doc_release():
+    """Thông tin bản phát hành mới nhất trên GitHub, hoặc ném RuntimeError."""
     try:
         with _mo(API) as r:
-            d = json.loads(r.read().decode("utf-8"))
+            return json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         if e.code == 404:
             raise RuntimeError(
@@ -141,6 +144,12 @@ def hoi_ban_moi():
     except Exception as e:  # noqa: BLE001
         raise RuntimeError("Không kết nối được GitHub: %s" % e)
 
+
+def hoi_ban_moi(d=None):
+    """-> (phiên bản, url tải, dung lượng, sha256, ghi chú) hoặc ném RuntimeError.
+
+    `d` = kết quả doc_release() đã có sẵn (khỏi hỏi GitHub lần nữa)."""
+    d = d if d is not None else doc_release()
     ban = str(d.get("tag_name") or "").lstrip("vV")
     ghi_chu = str(d.get("body") or "").strip()
     tep = {a.get("name"): a for a in (d.get("assets") or [])}
@@ -165,28 +174,118 @@ def hoi_ban_moi():
 
 
 # ═══════════════════════════════════════════════════════════════ tải về
-def tai_ve(url, dich, tong, bao=None, dung=None):
-    """Tải vào `dich`, gọi `bao(da_tai, tong)` dọc đường. Trả sha256 đã tính.
+#: Đo thật 11/12/2026: file mới phát hành mà máy chủ trung gian của GitHub (Singapore) CHƯA có sẵn thì
+#: nó kéo từ Mỹ về, có lúc chỉ ~20 KB/s và KHÔNG báo lỗi -> người dùng tưởng treo. Có sẵn rồi thì
+#: 30 MB/s (nên phat_hanh.tai_thu tải trước một lượt). Chậm hơn mức này suốt CHAM_GIAY thì nối lại thử;
+#: nối lại không phải lúc nào cũng ăn thua -> mỗi lần chờ gấp đôi, tới CHAM_GIAY_TOI_DA.
+CHAM_BYTE_GIAY = 150 * 1024
+CHAM_GIAY = 10.0
+CHAM_GIAY_TOI_DA = 60.0
+#: Nối lại bao nhiêu lần LIỀN mà không tải thêm được byte nào thì chịu thua.
+THU_TOI_DA = 6
+#: Chờ một lượt đọc tối đa bao lâu (giây).
+CHO_GIAY = 20
 
-    Tính sha256 NGAY TRONG LÚC TẢI: đọc lại file ~51 MB lần nữa chỉ để băm là
-    tốn thêm một lượt đọc đĩa mà không được gì."""
-    bam = hashlib.sha256()
-    da = 0
-    with _mo(url, nhi_phan=True, timeout=60) as r, open(dich, "wb") as f:
-        if not tong:
-            tong = int(r.headers.get("Content-Length") or 0)
+_gio = time.monotonic
+_ngu = time.sleep
+
+
+def _tai_tiep_duoc(r, da, tong, the):
+    """Máy chủ có trả ĐÚNG phần còn lại của ĐÚNG file đang tải dở không?
+
+    Tự so Content-Range + ETag: đã thử, máy chủ file của GitHub KHÔNG tôn trọng If-Range."""
+    if getattr(r, "status", 200) != 206:
+        return False
+    khoang = str(r.headers.get("Content-Range") or "")
+    if not khoang.startswith("bytes %d-" % da) or (tong and not khoang.endswith("/%d" % tong)):
+        return False
+    return not the or r.headers.get("ETag") == the
+
+
+def tai_ve(url, dich, tong, bao=None, dung=None, noi=None):
+    """Tải vào `dich`, gọi `bao(da_tai, tong)` dọc đường. Trả (sha256 đã tính, số byte).
+
+    Đứt hoặc tụt tốc độ thì nối lại, TẢI TIẾP từ chỗ dở; `noi(câu)` báo cho người dùng biết.
+    Tính sha256 NGAY TRONG LÚC TẢI: đọc lại cả file lần nữa chỉ để băm là tốn thêm một lượt
+    đọc đĩa mà không được gì."""
+    noi = noi or (lambda _m: None)
+    bam, da, xa_nhat, hong, the = hashlib.sha256(), 0, 0, 0, ""
+    cua_so, lan_bao = CHAM_GIAY, 0.0
+    with open(dich, "wb") as f:
         while True:
-            if dung is not None and dung():
-                raise RuntimeError("Người dùng đã dừng.")
-            khoi = r.read(1024 * 256)
-            if not khoi:
-                break
-            f.write(khoi)
-            bam.update(khoi)
-            da += len(khoi)
-            if bao:
-                bao(da, tong)
-    return bam.hexdigest(), da
+            cham = 0.0
+            try:
+                with _mo(url, nhi_phan=True, timeout=CHO_GIAY,
+                         dau={"Range": "bytes=%d-" % da} if da else None) as r:
+                    if da and not _tai_tiep_duoc(r, da, tong, the):
+                        f.seek(0)
+                        f.truncate()
+                        bam, da = hashlib.sha256(), 0
+                        if getattr(r, "status", 200) == 206:
+                            raise OSError("file trên máy chủ đã đổi")     # nối lại, lấy từ đầu
+                        cua_so = float("inf")   # máy chủ không cho tải tiếp -> chậm cũng phải chờ
+                    elif da:
+                        noi("⬇️ Đã nối lại, đang tải tiếp — đừng tắt cửa sổ này.")
+                    the = r.headers.get("ETag") or ""
+                    if not da and not tong:
+                        tong = int(r.headers.get("Content-Length") or 0)
+                    moc, moc_da = _gio(), da
+                    while not tong or da < tong:
+                        if dung is not None and dung():
+                            raise RuntimeError("Người dùng đã dừng.")
+                        khoi = r.read1(1024 * 256)      # read1: có bao nhiêu lấy bấy nhiêu, để thấy mạng chậm
+                        if not khoi:
+                            break
+                        try:
+                            f.write(khoi)
+                        except OSError as e:            # đầy đĩa... -> nối lại cũng vô ích
+                            raise RuntimeError("không ghi được file: %s" % e)
+                        bam.update(khoi)
+                        da += len(khoi)
+                        luc = _gio()
+                        if bao and (luc - lan_bao >= 0.1 or da == tong):
+                            lan_bao = luc
+                            bao(da, tong)
+                        if luc - moc >= cua_so:
+                            toc = (da - moc_da) / (luc - moc)
+                            if toc < CHAM_BYTE_GIAY:
+                                cham = toc
+                                break
+                            moc, moc_da = luc, da
+                            cua_so = CHAM_GIAY if cua_so <= CHAM_GIAY_TOI_DA else cua_so
+                if (da >= tong) if tong else not cham:
+                    return bam.hexdigest(), da
+                loi = "mạng đứt giữa chừng"
+            except (OSError, http.client.HTTPException) as e:
+                loi = str(e) or type(e).__name__
+            if da > xa_nhat:
+                xa_nhat, hong = da, 0
+            else:
+                hong += 1
+            if hong >= THU_TOI_DA:
+                raise RuntimeError("%s (đã thử nối lại %d lần)" % (loi, hong))
+            if cham:
+                cua_so = min(cua_so * 2, CHAM_GIAY_TOI_DA)
+                noi("🔄 Mạng chậm (%d KB/s) — vẫn đang tải, đừng tắt cửa sổ này." % (cham / 1024))
+            else:
+                noi("🔄 Mạng đứt — nối lại để tải tiếp...")
+                _ngu(min(2 ** hong, 8))
+
+
+def do_toc_do():
+    """-> hàm nhận số byte đã tải, trả chữ ' · 20 KB/s' để gắn sau thanh tiến độ (2 giây tính lại)."""
+    moc, chu = [], [""]
+
+    def toc(da):
+        luc = _gio()
+        if not moc:
+            moc[:] = [luc, da]
+        elif luc - moc[0] >= 2:
+            kb = max(0, da - moc[1]) / (luc - moc[0]) / 1024
+            chu[0] = " · %.1f MB/s" % (kb / 1024) if kb >= 1024 else " · %d KB/s" % kb
+            moc[:] = [luc, da]
+        return chu[0]
+    return toc
 
 
 def dang_chay(duong_exe):
@@ -270,6 +369,37 @@ def thay_file(goc, tep_moi, ban_moi, log=None):
     return ""
 
 
+def lam_moi_bo_cap_nhat(goc, d):
+    """TOOL gọi: thay LVCProfileUpdate.exe cạnh tool bằng bản trên Release `d`. True = đã thay.
+
+    Bộ cập nhật không tự thay được chính nó (file đang chạy bị khoá), nên trước đây sửa nó xong
+    máy người dùng vẫn giữ bản cũ mãi. Không chắc chắn đúng file (theo mã sha256 GitHub cho) thì
+    giữ nguyên bản cũ: việc phụ chạy nền, hỏng thì lần mở tool sau làm lại."""
+    tep = next((a for a in (d.get("assets") or []) if a.get("name") == TEN_UPDATER), {})
+    loai, _, ma = str(tep.get("digest") or "").partition(":")
+    if loai != "sha256" or not ma:
+        return False
+    dich = os.path.join(goc, TEN_UPDATER)
+    tam = dich + ".tai_tam"
+    try:
+        if os.path.isfile(dich):
+            with open(dich, "rb") as f:
+                if hashlib.sha256(f.read()).hexdigest() == ma.lower():
+                    return False
+        that, _da = tai_ve(tep["browser_download_url"], tam, int(tep.get("size") or 0))
+        if that != ma.lower() or cho_nha_file(dich):
+            return False
+        os.replace(tam, dich)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+    finally:
+        try:
+            os.remove(tam)
+        except OSError:
+            pass
+
+
 def kiem_tep_kem(goc):
     """Các THƯ MỤC phải nằm cạnh .exe. Chúng KHÔNG nằm trong .exe và KHÔNG được cập nhật
     tự động (dữ liệu acc, profile Firefox, bộ cài Firefox + addon)."""
@@ -320,7 +450,7 @@ class BoCapNhat:
         self.log("⬇️ Đang tải %s (%.1f MB)..." % (ban, (co_lon or 0) / 1048576.0))
         try:
             sha_that, da = tai_ve(url, tam, co_lon, bao=self.tien_do,
-                                  dung=lambda: self._dung)
+                                  dung=lambda: self._dung, noi=self.log)
         except Exception as e:  # noqa: BLE001
             self._xoa(tam)
             return False, "❌ Tải hỏng: %s" % e
@@ -546,11 +676,13 @@ def chay_tu_dong(hoi_truoc=True):
         bo = BoCapNhat(goc)
         bo.log = lambda m: cua.after(0, lambda m=m: phu.configure(text=str(m)[:160]))
 
+        toc = do_toc_do()
+
         def tien_do(da, tong):
             pt = (100.0 * da / tong) if tong else 0
-            cua.after(0, lambda: (thanh.configure(value=pt), nhan.configure(
-                text="Đang tải bản %s... %.0f%%  (%.1f / %.1f MB)"
-                     % (ban, pt, da / 1048576.0, (tong or 0) / 1048576.0))))
+            chu = "Đang tải bản %s... %.0f%%  (%.1f / %.1f MB)%s" % (
+                ban, pt, da / 1048576.0, (tong or 0) / 1048576.0, toc(da))
+            cua.after(0, lambda: (thanh.configure(value=pt), nhan.configure(text=chu)))
         bo.tien_do = tien_do
 
         def lam():

@@ -116,14 +116,13 @@ class Settings:
     #: EST5EDT, CST6CDT, MST7MDT, PST8PDT -- da do bang cach thu 40 gia tri).
     #: Khong bat thi proxy ngoai My se de lo mui gio that cua may.
     use_tz_shim: bool = True
-    #: Mo tool len co TU lay ngay sinh acc Facebook khong. MAC DINH TAT vi ngay sinh
-    #: chi doc duoc trong Trung tam tai khoan -> phai MO TRINH DUYET tung acc, bat len
-    #: la thay Firefox tu nhay ra (nguoi dung bao 07/10). Ten acc van tu lay (HTTP, khong
-    #: mo trinh duyet). Bat o Cai dat, hoac chuot phai acc > "Lay ten + ngay sinh".
-    tu_lay_ngay_sinh: bool = False
-    #: Trinh duyet cua acc mo len thi tu lay thong tin con thieu (ten/avatar bang cookie;
-    #: ngay sinh + gioi tinh mo rieng ~30 giay SAU KHI trinh duyet do dong). Mac dinh BAT.
-    tu_lay_thong_tin: bool = True
+    #: TU LAY thong tin acc Facebook (ten, avatar, ngay sinh, gioi tinh): MAC DINH TAT CA HAI, nguoi
+    #: dung bam moi lay (chot 11/12/2026). Ngay sinh + gioi tinh phai MO TRINH DUYET cua acc nen bat
+    #: len la thay Firefox tu nhay ra. Bat o Cai dat, hoac chuot phai acc > "Lay thong tin acc".
+    tu_lay_ngay_sinh: bool = False      # luc mo tool
+    #: Luc trinh duyet cua acc mo len / vua dong. Ten khoa cu ``tu_lay_thong_tin`` (bat san tu ban 1.6.5)
+    #: bo han: settings.json cua moi nguoi da ghi san "true", giu ten cu thi doi mac dinh cung vo ich.
+    tu_lay_khi_mo: bool = False
     #: Thong ke follow/view fanpage: tu cap nhat HANG NGAY luc cac gio nay (khung 24h, vd "08:00, 20:00";
     #: rong = khong tu cap nhat). lan_cuoi = lan cap nhat tu dong gan nhat (ISO).
     thong_ke_gio: str = "08:00"

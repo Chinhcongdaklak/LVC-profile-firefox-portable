@@ -73,7 +73,7 @@ def thao_tac_job(nc: NguCanh, tham_so: dict, kind) -> KetQua:
                 kq.them_loi(jid, "thư mục không có video/bài nào sẵn sàng")
                 return kq
             nc.log(f"Đang đăng {os.path.basename(str(video))} lên {cfg.label()}...")
-            r = job.upload_now(video)
+            r = job.dang_ngay(video)
             kq.ghi_chu = f"đăng ngay: {r or 'xong'}"
             kq.du_lieu["ket_qua"] = r
         kq.them_ok(jid)

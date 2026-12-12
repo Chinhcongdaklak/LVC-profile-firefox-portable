@@ -1125,17 +1125,17 @@ class SettingsDialog(BaseDialog):
         ).grid(row=7, column=1, sticky="w", padx=PAD, pady=4)
 
         self.tu_ns_var = tk.BooleanVar(value=getattr(settings, "tu_lay_ngay_sinh", False))
-        self.tu_tt_var = tk.BooleanVar(value=getattr(settings, "tu_lay_thong_tin", True))
+        self.tu_tt_var = tk.BooleanVar(value=getattr(settings, "tu_lay_khi_mo", False))
         o_tt = ctk.CTkFrame(frame, fg_color="transparent")     # hai o tich chung MOT hang luoi
-        o_tt.grid(row=8, column=1, sticky="w", padx=PAD, pady=(0, 4))
+        o_tt.grid(row=8, column=1, columnspan=3, sticky="w", padx=PAD, pady=(0, 4))
         ctk.CTkCheckBox(
             o_tt,
-            text="Trình duyệt acc mở lên thì tự lấy thông tin còn thiếu (tên, avatar, ngày sinh, giới tính)",
+            text="Mở profile thì tự lấy tên, avatar, ngày sinh, giới tính (tắt profile xong tool mở lại)",
             variable=self.tu_tt_var,
         ).pack(anchor="w")
         ctk.CTkCheckBox(
             o_tt,
-            text="Mở tool thì tự lấy ngày sinh + giới tính (phải mở trình duyệt từng acc)",
+            text="Mở tool thì tự lấy tên, ngày sinh, giới tính (mở trình duyệt từng acc)",
             variable=self.tu_ns_var,
         ).pack(anchor="w", pady=(4, 0))
 
@@ -1242,7 +1242,7 @@ class SettingsDialog(BaseDialog):
         self.settings.auto_login_cookie = bool(self.autologin_var.get())
         self.settings.use_tz_shim = bool(self.tzshim_var.get())
         self.settings.tu_lay_ngay_sinh = bool(self.tu_ns_var.get())
-        self.settings.tu_lay_thong_tin = bool(self.tu_tt_var.get())
+        self.settings.tu_lay_khi_mo = bool(self.tu_tt_var.get())
         self.settings.appearance = APPEARANCES.get(self.appearance_box.get(), "light")
         self.settings.start_url = self.starturl_entry.get().strip()
         self.settings.kieu_cua_so = KIEU_CUA_SO.get(self.kieu_cua_so_box.get(), "binh_thuong")

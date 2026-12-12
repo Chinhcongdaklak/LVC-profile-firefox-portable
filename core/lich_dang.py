@@ -157,6 +157,26 @@ def iana_tu_nhan(nhan: str) -> str:
     return MUI_GIO.get(goc, s)
 
 
+def ten_ngan(mui_gio: str) -> str:
+    """'America/Chicago' (hoặc nhãn trong ô chọn) -> 'giờ Chicago'; rỗng -> 'giờ máy'."""
+    iana = iana_tu_nhan(mui_gio)
+    return "giờ " + iana.split("/")[-1].replace("_", " ") if iana else "giờ máy"
+
+
+def cau_gio_hen(hen: dict) -> str:
+    """Giờ hẹn (``AutoUploader.lich_gio_hen``) ghi đủ các đồng hồ, để nhật ký không gây hiểu nhầm:
+    '06:06 11/12 giờ Chicago = 19:06 11/12 giờ máy = 20:06 11/12 trên trình duyệt (giờ Singapore)'."""
+    def dao(chu):                               # '11/12 06:06' -> '06:06 11/12'
+        return " ".join(reversed(str(chu).split(" ")))
+    phan = [f"{dao(hen['ben_do'])} {ten_ngan(hen.get('mui_gio', ''))}"]
+    if hen.get("mui_gio"):
+        phan.append(f"{dao(hen['gio_may'])} giờ máy")
+    if hen.get("mui_gio_trinh_duyet"):
+        phan.append(f"{hen['gio']} {hen['ngay'][:5]} trên trình duyệt "
+                    f"({ten_ngan(hen['mui_gio_trinh_duyet'])})")
+    return " = ".join(phan)
+
+
 class LichError(ValueError):
     pass
 

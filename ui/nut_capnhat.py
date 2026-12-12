@@ -135,12 +135,19 @@ class NutCapNhat:
 
     def _hoi(self) -> None:
         def lam():
-            kq = co_ban_moi()
+            try:
+                import capnhat
+                d = capnhat.doc_release()
+            except Exception:  # noqa: BLE001  (luat 3: mang hong thi im)
+                return
+            kq = co_ban_moi(hoi=lambda: capnhat.hoi_ban_moi(d))
             if kq:
                 try:
                     self.app._post(lambda: self._hien(*kq))
                 except Exception:  # noqa: BLE001
                     pass
+            if not la_ma_nguon():               # lan cap nhat sau se dung bo cap nhat moi nay
+                capnhat.lam_moi_bo_cap_nhat(thu_muc_cai(), d)
         threading.Thread(target=lam, daemon=True).start()
 
     def _hien(self, ban: str, ghi_chu: str) -> None:

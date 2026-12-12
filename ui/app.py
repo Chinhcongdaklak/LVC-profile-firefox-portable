@@ -520,6 +520,7 @@ class App(ctk.CTk):
                     if not hen:
                         raise fbupload.UploadError(
                             "Trang đặt lịch nhưng không đọc được giờ hẹn của khung.")
+                    job.bao_gio_hen(hen)
                     if cfg.is_truc_tiep:          # bat Gan nhan AI
                         return self._upload_truc_tiep(cfg, path, caption, acc_id, lich=hen)
                     return self._upload_via_browser(cfg, path, caption, acc_id, lich=hen)
@@ -686,6 +687,7 @@ class App(ctk.CTk):
                     if not lich:
                         raise fbupload.UploadError(
                             "Trang đặt lịch X nhưng không đọc được giờ hẹn của khung.")
+                    job.bao_gio_hen(lich)
                     if not tz_acc:
                         self._nhac_mui_gio_vpn(job, acc, tab)
                 # Mau TUONG TAC gan cho trang -> luot x.com/home (tha tim, xem video,
@@ -1752,7 +1754,7 @@ class App(ctk.CTk):
         self.kill_button.pack(side="left", padx=(0, 6), pady=3)
         # Ap trang thai da luu ngay luc mo (lan dau = mac dinh bat -> dang ky khoi dong).
         self.after(300, self._ap_mo_cung_windows)
-        # Tu lay ten + ngay sinh cho acc con thieu (nen, khong chan giao dien).
+        # Tu lay ten + ngay sinh cho acc con thieu (nen; mac dinh TAT trong Cai dat).
         self.after(2500, self._tu_lay_thong_tin)
         # Follow + view video tung fanpage: xem lich (hop Thong ke view) moi phut, bat dau sau 20 giay.
         if self.thong_ke_page is not None:
@@ -3856,8 +3858,8 @@ class App(ctk.CTk):
         ngay bang cookie qua proxy cua acc (khong dung toi trinh duyet dang chay). Acc con thieu
         ngay sinh/gioi tinh -> doi trinh duyet do DONG roi moi mo rieng ~30 giay de doc (khong
         chen ngang viec dang bai / nguoi dung dang thao tac)."""
-        if not bool(getattr(self.settings, "tu_lay_thong_tin", True)):
-            return
+        if not bool(getattr(self.settings, "tu_lay_khi_mo", False)):
+            return                          # MAC DINH TAT: nguoi dung bam moi lay (11/12/2026)
         nay = {}
         for a in list(self.store.accounts):
             try:
@@ -3981,7 +3983,10 @@ class App(ctk.CTk):
         Chi lam phan con thieu (ten/ngay sinh khong doi, lay mot lan la xong) -> mo tool lan
         sau khong goi mang nua. Ngay sinh phai mo trinh duyet nen kep tran MOI LUOT MO TOOL,
         tranh bung mot loat Firefox; acc con lai de lan mo sau hoac bam chuot phai.
+        MAC DINH TAT, tich o trong Cai dat moi chay (nguoi dung bao 07/10, 11/12/2026).
         """
+        if not bool(getattr(self.settings, "tu_lay_ngay_sinh", False)):
+            return
         try:
             # Viec nay tu chay luc mo tool -> acc chua co proxy thi bo qua, khong bat hop hoi.
             from core import hoi_proxy
@@ -3992,13 +3997,8 @@ class App(ctk.CTk):
         # Ngay sinh phai MO TRINH DUYET -> chi lam tren acc DANG RANH. Acc dang mo browser
         # (nguoi dung tu mo, hoac job dang dang bai) thi bo qua: dong browser cua ho giua
         # chung la pha viec dang chay. Acc do de lan mo tool sau / bam chuot phai.
-        # MAC DINH TAT: ngay sinh phai mo trinh duyet tung acc nen bat tool len la thay Firefox
-        # tu nhay ra (nguoi dung bao 07/10). Muon tu lay thi tich o trong Cai dat, hoac bam
-        # chuot phai acc > "Lay ten + ngay sinh". Ten acc VAN tu lay (HTTP, khong mo gi).
         ranh = []
-        can_ns = (tt_module.thieu_ho_so(accs)
-                  if bool(getattr(self.settings, "tu_lay_ngay_sinh", False)) else [])
-        for a in can_ns:
+        for a in tt_module.thieu_ho_so(accs):
             try:
                 if self.manager.is_running(a) or str(a.id) in self._busy_accs:
                     continue

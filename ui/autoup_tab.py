@@ -2153,9 +2153,19 @@ class JobPanel(ctk.CTkFrame):
             messagebox.showinfo("Đăng thử", "Thư mục không có video nào sẵn sàng.",
                                 parent=self.app)
             return
+        hoi = f"Đăng ngay video này lên {self.auto.config.label()}?"
+        if self.auto.config.is_lich:
+            khung = self.auto.khung_dang_thu()
+            if khung is None:
+                messagebox.showinfo("Đăng thử", "Hôm nay không còn khung giờ nào kịp đăng." + chr(10)
+                                    + "Thêm khung giờ mới hoặc để sang ngày mai.", parent=self.app)
+                return
+            hoi = (f"Hẹn video này lên {self.auto.config.label()} lúc {khung['quy_doi']} giờ máy "
+                   f"(khung {khung['dang']})?" + chr(10)
+                   + "Xong thì khung này tính là đã chạy, lịch tự động bỏ qua.")
         if not messagebox.askyesno(
             "Đăng thử",
-            f"Đăng ngay video này lên {self.auto.config.label()}?" + chr(10) * 2
+            hoi + chr(10) * 2
             + os.path.basename(video)
             + (chr(10) * 2 + "Đăng xong sẽ XOÁ file." if self.auto.config.delete_after else ""),
             parent=self.app,

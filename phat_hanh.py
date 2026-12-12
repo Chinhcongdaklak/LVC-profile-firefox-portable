@@ -30,6 +30,7 @@ import json
 import os
 import ssl
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -204,6 +205,41 @@ def day_tep(token, rel, duong, ten=None, kieu="application/octet-stream"):
     return _goi(url, token, data=data, kieu=kieu)
 
 
+#: Tải thử lâu quá chừng này (giây) thì thôi, khỏi bắt người phát hành ngồi chờ.
+TAI_THU_TOI_DA = 15 * 60
+
+
+def tai_thu(rel):
+    """Phát hành xong thì tải mỗi file .exe một lượt như người dùng (không cần token).
+
+    Máy chủ trung gian của GitHub ở Singapore chưa có sẵn file mới nên người ĐẦU TIÊN tải có lúc
+    chỉ ~20 KB/s, tưởng bộ cập nhật treo (lỗi thật 11/12/2026). Mình tải trước thì nó có sẵn, cả
+    công ty tải nhanh; tiện thể kiểm luôn file trên GitHub có đúng không. Hỏng cũng chỉ báo."""
+    import capnhat
+    tam = os.path.join(GOC, "dist", "tai_thu.tmp")
+    het = time.monotonic() + TAI_THU_TOI_DA
+    print("\n🔥 Tải thử một lượt để người dùng cập nhật nhanh hơn (bản mới đã lên rồi, "
+          "có thể mất vài phút)...")
+    for a in (rel.get("assets") or []):
+        ten = str(a.get("name") or "")
+        if not ten.lower().endswith(".exe"):
+            continue
+        try:
+            bam, _da = capnhat.tai_ve(a["browser_download_url"], tam, int(a.get("size") or 0),
+                                      dung=lambda: time.monotonic() > het)
+            if a.get("digest") in (None, "", "sha256:" + bam):
+                print("   ✅ %s: khớp." % ten)
+            else:
+                print("   ⚠️ %s: file tải về KHÔNG đúng file đã đẩy — hãy phát hành lại." % ten)
+        except Exception as e:  # noqa: BLE001
+            print("   ⚠️ %s: chưa tải thử được (%s)." % (ten, e))
+        finally:
+            try:
+                os.remove(tam)
+            except OSError:
+                pass
+
+
 def main(argv=None):
     argv = list(argv if argv is not None else sys.argv[1:])
     thu = "--thu" in argv
@@ -318,6 +354,10 @@ def main(argv=None):
 
     print("\n✅ XONG: https://github.com/%s/releases/tag/%s" % (KHO_GITHUB, tag))
     print("   Người dùng mở tool sẽ thấy nút vàng báo bản mới, hoặc bấm %s." % TEN_UPDATER)
+    try:
+        tai_thu(tim_release(token, tag) or rel)
+    except Exception as e:  # noqa: BLE001 — đã phát hành xong rồi, không được báo thành hỏng
+        print("   ⚠️ Bỏ qua bước tải thử: %s" % e)
     return 0
 
 

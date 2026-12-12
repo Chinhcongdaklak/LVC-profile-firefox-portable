@@ -111,6 +111,15 @@ def cac_buoc(ban: str, ghi_chu: str, build_updater: bool) -> list:
     return ra
 
 
+def can_dong_goi_bo_cap_nhat() -> bool:
+    """Chua dong goi bo cap nhat, hoac capnhat.py da sua sau lan dong goi truoc."""
+    try:
+        return (os.path.getmtime(os.path.join(GOC, "capnhat.py"))
+                > os.path.getmtime(os.path.join(GOC, "dist", capnhat.TEN_UPDATER)))
+    except OSError:
+        return True
+
+
 # ------------------------------------------------------------------ giao dien
 def chay_gui():
     import tkinter as tk
@@ -171,7 +180,7 @@ def chay_gui():
     o_ghi_chu = tk.Text(khung, height=4, wrap="word")
     o_ghi_chu.pack(fill="x")
 
-    bien_up = tk.BooleanVar(master=cua, value=not os.path.isfile(os.path.join(GOC, "dist", TEN_UPDATER)))
+    bien_up = tk.BooleanVar(master=cua, value=can_dong_goi_bo_cap_nhat())
     tk.Checkbutton(khung, variable=bien_up,
                    text="Đóng gói + đẩy lại bộ cập nhật %s (chỉ cần khi sửa chính nó / lần đầu)"
                    % TEN_UPDATER).pack(anchor="w", pady=4)

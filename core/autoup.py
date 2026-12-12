@@ -891,7 +891,7 @@ class AutoUploader:
 
         self._lich_chay = khung
         self._lich_ngay_lech = lech
-        moc = f"{khung.get('chay') or 'tới lượt'} → hẹn {khung.get('dang')}"
+        moc = f"{khung.get('chay') or 'tới lượt'} → {self._chu_hen(khung)}"
         if so_ngay > 1:
             moc += f" (ngày {lech + 1}/{so_ngay})"
         if self.bao_bat_dau_lich is not None:
@@ -922,6 +922,46 @@ class AutoUploader:
                 # Bam gio SAU khi xong -> dong ho "cach N phut" dem tu luc ranh.
                 self._last_run = (now or datetime.now()).strftime(self.STAMP)
                 self.save()
+
+    def _chu_hen(self, khung: dict) -> str:
+        """'hẹn 06:06 giờ Chicago' -- noi ro gio NUOC NAO (trang nhat ky co toi ba dong ho)."""
+        from core import lich_dang as ld
+        return f"hẹn {khung.get('dang')} {ld.ten_ngan(self.config.mui_gio)}"
+
+    def bao_gio_hen(self, hen: dict) -> None:
+        """Ghi nhat ky bai sap duoc hen vao luc nao, du ca gio page / gio may / gio trinh duyet."""
+        from core import lich_dang as ld
+        self.note("Hẹn đăng lúc " + ld.cau_gio_hen(hen), ok=True)
+
+    def khung_dang_thu(self, now: Optional[datetime] = None) -> Optional[dict]:
+        """Khung ma nut "Đăng thử 1 video" se hen vao: khung dau tien hom nay chua chay, con kip gio."""
+        from core import lich_dang as ld
+        return next((d for d in self.lich_danh_gia(now)
+                     if d["ket_qua"] in (ld.CHO, ld.CHAY) and d["cua2"] == ld.OK
+                     and not d["da_chay"]), None)
+
+    def dang_ngay(self, video: str, now: Optional[datetime] = None) -> Optional[str]:
+        """Nut "Đăng thử 1 video". Trang DAT LICH: hen vao khung ke tiep roi tinh khung do LA DA CHAY,
+        khong thi lich tu dong hen them mot bai nua vao dung gio do."""
+        if not self.config.is_lich:
+            return self.upload_now(video)
+        if self._busy:
+            self.note("Đăng thử: trang này đang đăng dở bài khác — đợi xong rồi bấm lại.", ok=False)
+            return None
+        khung = self.khung_dang_thu(now)
+        if khung is None:
+            self.note("Đăng thử: hôm nay không còn khung giờ nào kịp đăng — thêm khung giờ mới "
+                      "hoặc để sang ngày mai.", ok=False)
+            return None
+        self._busy = True
+        self._lich_chay, self._lich_ngay_lech = khung, 0
+        try:
+            ket = self.upload_now(video, f"đăng thử → {self._chu_hen(khung)}")
+            if ket:
+                self.lich_ghi_xong(khung["khoa"], now)
+            return ket
+        finally:
+            self._busy = False
 
     def _bao_xong_dot(self, now: Optional[datetime] = None) -> None:
         """Dat xong MUC CUOI CUNG cua dot -> bao ro cho toi ngay nao moi chay tiep."""

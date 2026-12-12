@@ -86,7 +86,7 @@ def duong_dang(monkeypatch):
     from core import an_cua_so
     from ui.app import App
     monkeypatch.setattr(an_cua_so, "danh_dau", lambda *a: None)
-    goi, kho = [], {}
+    goi, kho, bao = [], {}, []
     nha = types.SimpleNamespace(
         manager=None, store=types.SimpleNamespace(get=lambda i: None), set_status=lambda m: None,
         autoup=types.SimpleNamespace(set_uploader_factory=lambda f: kho.update(f=f)),
@@ -100,16 +100,18 @@ def duong_dang(monkeypatch):
         tz = []
         job = types.SimpleNamespace(
             config=CFG.from_dict({"page_id": "1", **cfg}), pick_account=lambda: "a",
-            lich_gio_hen=lambda mui_gio_trinh_duyet="": (tz.append(mui_gio_trinh_duyet), hen)[1])
+            lich_gio_hen=lambda mui_gio_trinh_duyet="": (tz.append(mui_gio_trinh_duyet), hen)[1],
+            bao_gio_hen=bao.append)
         kho["f"](job)("v.mp4", "mo ta")
         return goi, tz
-    chay.goi = goi
+    chay.goi, chay.bao = goi, bao
     return chay
 
 
 def test_lich_bat_nhan_ai_di_truc_tiep_kem_gio_hen(duong_dang):
     goi, tz = duong_dang(target_kind="lich", method="truc_tiep")
     assert goi == [("truc_tiep", LICH)] and tz == ["America/New_York"]
+    assert duong_dang.bao == [LICH]                 # nhat ky ghi ro hen gio nao
 
 
 def test_lich_tat_nhan_ai_van_business(duong_dang):
