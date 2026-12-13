@@ -3261,6 +3261,8 @@ if (typeof sendAsyncMessage === "function") {
   var TT_LICH_SAU = /^(schedule for later|(lên lịch|đặt lịch|hẹn giờ) .*sau.*)$/i;
   var TT_LICH_NUT = /^(schedule|schedule (post|reel)|lên lịch|đặt lịch|hẹn giờ|lên lịch đăng)$/i;
   var TT_LICH_SEL = '[role="dialog"] [role="button"], [role="dialog"] button';
+  //: Ban khac cua khung ngay/gio (gap 13/12, tieng Viet): 2 radio "Đăng ngay / Lên lịch" + nut "Xong".
+  var TT_LICH_XONG = /^(done|xong)$/i;
   var THU_EN = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
   var THU_VI = ["chủ nhật", "thứ hai", "thứ ba", "thứ tư", "thứ năm", "thứ sáu", "thứ bảy"];
 
@@ -3520,6 +3522,22 @@ if (typeof sendAsyncMessage === "function") {
     return null;
   }
 
+  /** Nut "Xong / Done" chot khung ngay/gio, hoac null. Chu nay co o nhieu hop khac (doi tuong,
+   *  cac buoc cu cua hop soan nam ngoai man hinh) -> chi lay nut GAN o ngay nhat va dang hien
+   *  that. Bam nham cung khong sao: xacNhan con doi chieu dong Facebook ghi gio hen. */
+  function ttNutXongLich(doc) {
+    // 15 cap nhu ttNutChot: Facebook long rat nhieu lop div giua o ngay va nut.
+    for (var p = ttONgay(doc), n = 0; p && p !== doc.body && n < 15; p = p.parentElement, n++) {
+      var els = p.querySelectorAll('[role="button"], button');
+      for (var i = 0; i < els.length; i++) {
+        var e = els[i], chu = textOf(e) || e.getAttribute("aria-label") || "";
+        if (TT_LICH_XONG.test(chu) && ttHien(e) && e.getAttribute("aria-disabled") !== "true"
+            && ttTren(doc, e, 2)) { return e; }
+      }
+    }
+    return null;
+  }
+
   /** Trong composer co cho nao ghi dung gio hen khong (kieu B, sau khi chot). */
   function ttThayGio(doc, lich) {
     var els = doc.querySelectorAll('[role="dialog"] [role="button"], [role="dialog"] span');
@@ -3608,10 +3626,10 @@ if (typeof sendAsyncMessage === "function") {
       }
       function nut() {
         var n = ttNut(doc, TT_LICH_SAU, TT_LICH_SEL);
-        return n && n.getAttribute("aria-disabled") !== "true" ? n : null;
+        return n && n.getAttribute("aria-disabled") !== "true" ? n : ttNutXongLich(doc);
       }
       ttCho(win, 15, nut, an(function (n) {
-        if (!n) { het(false, "không thấy nút 'Schedule for later' bấm được"); return; }
+        if (!n) { het(false, "không thấy nút chốt giờ ('Schedule for later' / 'Xong') bấm được"); return; }
         report("schedule-confirm", "bấm '" + textOf(n) + "'");
         clickIt(win, n);
         var chu = "";
