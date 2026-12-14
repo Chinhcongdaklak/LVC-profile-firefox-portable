@@ -203,6 +203,21 @@ def test_graph_trang_2_van_qua_proxy(acc, mang):
     assert len(mang) == 2 and _qua_proxy(mang)
 
 
+def test_comment_link_tim_id_trang_qua_proxy(acc, mang):
+    """Comment link dưới bài (core/cho_comment, bằng trình duyệt): bước tìm ID trang đọc facebook.com
+    bằng cookie của acc -> phải qua proxy của acc. Trình duyệt: test_khong_cai_duoc_proxy_... ở trên."""
+    from core import fbbusiness
+    fbbusiness.id_trang_moi(acc, "555")
+    assert len(mang) == 1 and _qua_proxy(mang)
+
+
+def test_comment_link_acc_khong_proxy_thi_chan(mang):
+    from core import fbbusiness
+    proxy_acc._DANG_KY.clear()
+    fbbusiness.id_trang_moi(Account(id="1002", cookie="c_user=1002; xs=a"), "555")
+    assert mang and all(proxy_acc.bi_chan(p) for _m, _u, p in mang)
+
+
 def test_doc_trang_bang_cookie_qua_proxy(acc, mang):
     fbxoabai.token_tu_business(acc)
     fbxoabai.token_tu_business(cookie=acc.cookie)

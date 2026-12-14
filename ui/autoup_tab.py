@@ -336,6 +336,12 @@ class JobPanel(ctk.CTkFrame):
         self.btn_tuong_tac = ctk.CTkButton(khung4, text="🤝 Tương tác: Tắt", width=170,
                                            fg_color="#6a4fa5", command=self._chon_mau_tuong_tac)
         self.btn_tuong_tac.pack(side="left", padx=4, pady=10)
+        # Link bai web (fanpage Cong khai / Dat lich): gan len dong dau caption + comment duoi bai.
+        self.btn_link = None
+        if self.fanpage_nhan_ai:
+            self.btn_link = ctk.CTkButton(khung4, text="🔗 Link: Tắt", width=140,
+                                          fg_color="#1f6aa5", command=self._mo_bang_link)
+            self.btn_link.pack(side="left", padx=4, pady=10)
         self.state_label = ctk.CTkLabel(khung4, text="", text_color="gray60", anchor="e")
         self.state_label.pack(side="right", padx=12)
         # Dong ho dem nguoc toi luot dang ke tiep (chi hien o kieu "cach N phut").
@@ -1420,6 +1426,7 @@ class JobPanel(ctk.CTkFrame):
             self._load_lich(cfg)
         self._show_mode_row()
         self._cap_nhat_nut_tuong_tac()
+        self._cap_nhat_nut_link()
         self._show_account()
 
     # ---------------------------------------------------------------- mau tuong tac
@@ -1442,6 +1449,40 @@ class JobPanel(ctk.CTkFrame):
         self.auto.save()
         self._cap_nhat_nut_tuong_tac()
         self.app.set_status("Tương tác trước khi đăng: " + (mau["ten"] if mau else "Tắt"))
+
+    def _mo_bang_link(self) -> None:
+        """Hop "Link bai web": dan bang ma | link, xem truoc, bat gan caption / comment."""
+        from .bang_link_dialog import BangLinkDialog
+        self._save_from_ui(quiet=True)          # thu muc vua go cung duoc dung de xem truoc
+        job, mgr = self.auto, self.manager
+        # Cau CTA (+ tag @followers) luu theo NHOM trang: sua o day la doi cho ca nhom.
+        nhom = str(job.config.nhom or "").strip()
+        so = sum(1 for j in mgr.by_kind(job.config.target_kind, mgr.tab_cua(job))
+                 if str(j.config.nhom or "").strip() == nhom)
+        kq = BangLinkDialog(self, job.config, cta=mgr.cta_cua(job), nhom=nhom,
+                            so_trang=max(1, so)).show()
+        if kq is None:
+            return
+        cta = kq.pop("cta", None)
+        for k, v in kq.items():
+            setattr(job.config, k, v)
+        job.save()
+        if cta is not None:
+            mgr.dat_cta(job, cta)
+        self._cap_nhat_nut_link()
+        self.app.set_status("Đã lưu link bài web: " + self.btn_link.cget("text").replace("🔗 Link: ", ""))
+
+    def _cap_nhat_nut_link(self) -> None:
+        if self.btn_link is None:
+            return
+        from core import link_bai
+        cfg = self.auto.config
+        bat = [ten for ten, on in (("caption", cfg.link_caption), ("comment", cfg.link_comment)) if on]
+        so = len(link_bai.doc_bang(cfg.bang_link).dong)
+        try:
+            self.btn_link.configure(text="🔗 Link: " + (f"{' + '.join(bat)} ({so})" if bat else "Tắt"))
+        except Exception:  # noqa: BLE001
+            pass
 
     def _cap_nhat_nut_tuong_tac(self) -> None:
         mau = getattr(self.auto.config, "tuong_tac_mau", None)

@@ -242,6 +242,7 @@ def xuat_goi(dich: str, nen_tang: dict, *, co_profile: bool = True,
                 z.writestr(f"trang/{p}/index.json", json.dumps(
                     {"tabs": [dict(t) for t in mgr.tabs],
                      "nhom": {k: list(v) for k, v in mgr.nhom_ds.items()},
+                     "cta_nhom": {k: dict(v) for k, v in getattr(mgr, "cta_nhom", {}).items()},
                      "jobs": trang}, ensure_ascii=False, indent=2))
             bc["trang"][p] = len(trang)
             manifest["nen_tang"][p] = {"acc": bc["acc"][p], "profile": co_pf,
@@ -547,7 +548,7 @@ def _remap_media(item: dict, cu: str, moi: str) -> dict:
 
 
 def _gop_trang(goi: Goi, p: str, nt: NenTang, kh: dict, ban_do: dict, bc: dict) -> None:
-    from core.autoup import loai_trang
+    from core.autoup import lam_sach_cta, loai_trang
     mgr = nt.autoup
     them = kh["trang_them"].get(p) or []
     if mgr is None or not them:
@@ -556,6 +557,7 @@ def _gop_trang(goi: Goi, p: str, nt: NenTang, kh: dict, ban_do: dict, bc: dict) 
     idx = t.get("index") or {}
     tab_goi = {str(x.get("id")): x for x in idx.get("tabs") or [] if x.get("id")}
     nhom_goi = idx.get("nhom") or {}
+    cta_goi = idx.get("cta_nhom") or {}
     tab_map = {"": ""}
 
     def tab_cho(cu_id: str, kind: str) -> str:
@@ -579,8 +581,11 @@ def _gop_trang(goi: Goi, p: str, nt: NenTang, kh: dict, ban_do: dict, bc: dict) 
         cfg["enabled"] = False
         f = str(cfg.get("folder") or "")
         cfg["folder"] = ban_do.get(f, f) if f else f
-        cfg["tab_id"] = tab_cho(str(cfg.get("tab_id") or ""), kind)
+        tab_cu = str(cfg.get("tab_id") or "")
+        cfg["tab_id"] = tab_cho(tab_cu, kind)
         nhom = str(cfg.get("nhom") or "").strip()
+        # CTA cua nhom (may cu): tab da xoa thi trang thuoc tab mac dinh -> khoa tab rong.
+        cta = cta_goi.get(f"{kind}|{tab_cu if tab_cu in tab_goi else ''}|{nhom}")
         if nhom:
             mgr.them_nhom(kind, cfg["tab_id"], nhom)
         qd_cu = str(cfg.get("queue_dir") or "").strip()
@@ -603,6 +608,8 @@ def _gop_trang(goi: Goi, p: str, nt: NenTang, kh: dict, ban_do: dict, bc: dict) 
         job.name = muc["ten"]
         job.config.enabled = False
         job.save()
+        if isinstance(cta, dict) and mgr.khoa_cta(job) not in mgr.cta_nhom:
+            mgr.cta_nhom[mgr.khoa_cta(job)] = lam_sach_cta(cta)   # may nay da dat thi giu
         bc["trang_them"].append((TEN_NEN_TANG[p], muc["ten"], job.job_id,
                                  cfg["folder"]))
     # Nhom rong (chua co trang) cua tab mac dinh cung mang sang cho du.

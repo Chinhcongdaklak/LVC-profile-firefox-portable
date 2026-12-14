@@ -216,6 +216,11 @@ class App(ctk.CTk):
                 lambda: self.set_status(m[:160])))
         self.autoup.ghi_trang_thai = self._tt_tu_job("fb")
         self._wire_uploader()
+        # Comment link bai web duoi bai fanpage: trinh duyet cua acc da dang bai (qua proxy acc).
+        def _cua_so_fanpage(acc):
+            from core import an_cua_so as _an
+            _an.danh_dau(_an.NHOM_FANPAGE, self.manager, acc)
+        self.autoup.bat_comment(self.store.get, self.manager, truoc_khi_mo=_cua_so_fanpage)
         # Thong ke follow + luot xem video tung fanpage (hien ngay duoi ten page o thanh ben).
         # DA TAT (nguoi dung 25/11): lay token de doc so lam acc bi checkpoint nhieu -> _ptk.BAT = False:
         # khong kho, khong lich tu cap nhat, an nut "Thong ke view" + khung thong ke + muc chuot phai.

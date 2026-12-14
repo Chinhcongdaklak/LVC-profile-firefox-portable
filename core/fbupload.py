@@ -475,9 +475,9 @@ def caption_for(path: str, kind: str = "video", fallback_ten: bool = True) -> st
     ``fallback_ten=False`` (dang NHOM): khong co caption that thi tra "" — KHONG lay ten file
     lam mo ta. Da gap: bai nhom anh khong co chu -> dang ra ten file "qb_r...._56928" (loi).
 
-    Composer cua Business Suite khong co o "tieu de" rieng -- da do tren giao
-    dien that: chi co MOT o soan chu cho ca bai. Tieu de video chinh la ten file,
-    nen lay ten file lam mo ta.
+    Business Suite (bulk composer moi) co o "Tieu de" rieng -- Facebook tu dien TEN FILE,
+    tool de nguyen -- va o "Mo ta" (phan chu hien tren video) -- tool dien chuoi nay vao.
+    Link bai web (core/link_bai) duoc gan len dong dau chuoi nay o autoup.upload_now.
 
     Muon mo ta khac ten file thi de mot file .txt cung ten canh video: ``clip1.mp4``
     thi doc ``clip1.txt``. Soan san bang Notepad, khong phai go lai trong tool.

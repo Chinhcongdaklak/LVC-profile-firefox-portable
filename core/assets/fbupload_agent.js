@@ -2631,6 +2631,642 @@ if (typeof sendAsyncMessage === "function") {
     }, 1000);
   }
 
+  /* ================================================== COMMENT LINK DUOI BAI (DUNG TEN PAGE)
+   * Lenh {action:"comment", link, dau, chu, ma, thu} (core/fbbusiness.comment_bai): tool da mo
+   * trang fanpage (profile.php?id=) voi cookie i_user = trang -> dang DUNG TEN PAGE. Tim BAI co
+   * dau (link o dong dau caption / 10 chu dau caption), mo o binh luan cua CHINH bai do, go
+   * ``chu``, Enter, roi kiem comment hien ra. Khong lay token, khong goi API: nhu nguoi bam tay.
+   * ``thu`` = chi tim bai + o binh luan roi BAO, KHONG go gi (soi giao dien).
+   */
+  function chuanCmt(s) {
+    // GIONG core/link_bai.chuan: bo dau, d -> d, chu thuong, moi thu khong phai chu/so -> 1 dau cach.
+    var t = String(s || "").replace(/đ/g, "d").replace(/Đ/g, "D");
+    try { t = t.normalize("NFD").replace(/\p{Mn}/gu, ""); } catch (e) {}
+    try { return t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim(); }
+    catch (e2) { return t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); }
+  }
+
+  /** Link khong scheme/www da chuan hoa: Facebook hien link trong caption la
+   *  "newstoday.moicaucachep.com/6022/12/" (bo https://) -> do theo phan nay. */
+  function linkTrongCmt(link) {
+    return chuanCmt(String(link || "").replace(/^https?:\/\//i, "").replace(/^www\./i, ""));
+  }
+
+
+  function chuCuaCmt(el) {
+    var t = "";
+    try { t = (el.innerText || "") + " " + (el.textContent || ""); } catch (e) {}
+    return t;
+  }
+
+  function coDauCmt(text, ds) {
+    var t = " " + chuanCmt(text) + " ";
+    for (var i = 0; i < ds.length; i++) {
+      if (ds[i] && t.indexOf(" " + ds[i] + " ") !== -1) { return true; }
+    }
+    return false;
+  }
+
+  /** Bai nay co dung la bai can comment: PHAI co link (khi caption co link) VA chu dau bai (cmd.dau).
+   *  Nhieu video dung chung 1 link (phan _01, _02) -> chi do link thi khop nham bai cu da co comment. */
+  function khopChuCmt(chu, coHref, cmd) {
+    var l = linkTrongCmt(cmd.link);
+    if (cmd.coLink && !(coHref || (l && coDauCmt(chu, [l])))) { return false; }
+    if (cmd.dau) { return coDauCmt(chu, [String(cmd.dau)]); }
+    return !!cmd.coLink;
+  }
+
+  /** Link trong caption la the <a href="l.facebook.com/l.php?u=<link>"> -> do ca href. */
+  function hrefCoLinkCmt(el, link) {
+    var muon = linkTrongCmt(link);
+    if (!muon) { return false; }
+    var as = [];
+    try { as = el.querySelectorAll("a[href]"); } catch (e) { return false; }
+    for (var i = 0; i < as.length; i++) {
+      var h = as[i].getAttribute("href") || "";
+      try { h = decodeURIComponent(h); } catch (e2) {}
+      if ((" " + chuanCmt(h) + " ").indexOf(" " + muon + " ") !== -1) { return true; }
+    }
+    return false;
+  }
+
+  /** Bai CAP NGOAI CUNG tren trang: comment cung la [role=article] nhung nam TRONG bai. */
+  function baiTrenTrangCmt(doc) {
+    var list = [];
+    try { list = doc.querySelectorAll('[role="article"], [aria-posinset]'); } catch (e) { return []; }
+    var ra = [];
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i];
+      if (!el.offsetParent) { continue; }
+      var cha = null;
+      try { cha = el.parentElement && el.parentElement.closest('[role="article"], [aria-posinset]'); } catch (e2) {}
+      if (!cha) { ra.push(el); }
+    }
+    return ra;
+  }
+
+  /** Cac COMMENT (article long trong bai / hop thoai bai). */
+  function commentTrongCmt(goc) {
+    var ra = [];
+    if (!goc) { return ra; }
+    try {
+      var list = goc.querySelectorAll('[role="article"]');
+      for (var i = 0; i < list.length; i++) { if (list[i] !== goc) { ra.push(list[i]); } }
+    } catch (e) {}
+    return ra;
+  }
+
+  function daCoCmt(goc, cmd) {
+    var l = linkTrongCmt(cmd.link);
+    var ds = commentTrongCmt(goc);
+    for (var i = 0; i < ds.length; i++) {
+      if ((l && coDauCmt(chuCuaCmt(ds[i]), [l])) || hrefCoLinkCmt(ds[i], cmd.link)) { return true; }
+    }
+    return false;
+  }
+
+  var O_CMT = /(comment|bình luận|binh luan|trả lời|reply)/i;
+  /** O soan BINH LUAN trong ``goc``: contenteditable co nhan "Write a comment / Viết bình luận". */
+  function oCmt(goc) {
+    if (!goc) { return null; }
+    var list = [];
+    try { list = goc.querySelectorAll('[contenteditable="true"]'); } catch (e) { return null; }
+    var dau = null;
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i];
+      if (!el.offsetParent) { continue; }
+      var nhan = (el.getAttribute("aria-label") || "") + " " + (el.getAttribute("aria-placeholder") || "")
+                 + " " + (el.getAttribute("placeholder") || "");
+      if (O_CMT.test(nhan)) { return el; }
+      if (!dau) { dau = el; }
+    }
+    return dau;
+  }
+
+  // Nhan nut co duoi: "Comment on Beltway Brief's post, 1 comment" (12/2026). Khong khop "Comments",
+  // "1 comment" (link dem so) hay o soan "Comment as ...", vi o soan la contenteditable chu khong phai nut.
+  var NUT_CMT = /^(comment|bình luận|leave a comment|viết bình luận|write a comment)(?=$|[\s,.:])/i;
+  /** Nut "Comment / Bình luận" cua bai (thanh Like - Comment - Share). */
+  function nutCmt(goc) {
+    if (!goc) { return null; }
+    var list = [];
+    try { list = goc.querySelectorAll('[role="button"], button'); } catch (e) { return null; }
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i];
+      if (!el.offsetParent) { continue; }
+      var nhan = (el.getAttribute("aria-label") || "").trim();
+      var chu = textOf(el);
+      if (NUT_CMT.test(nhan) || NUT_CMT.test(chu)) { return el; }
+    }
+    return null;
+  }
+
+  /** So comment bai dang co, doc tu nhan nut ("..., 3 comments" / "..., 3 bình luận"). 0 = khong ro. */
+  function soCmtCmt(nut) {
+    var m = /(\d[\d.,]*)\s*(comments?|bình luận)\s*$/i.exec((nut && nut.getAttribute("aria-label")) || "");
+    return m ? parseInt(m[1].replace(/[.,]/g, ""), 10) || 0 : 0;
+  }
+
+  function enterCmt(win, box) {
+    var handle = null;
+    try { handle = win.windowUtils.setHandlingUserInput(true); } catch (e) {}
+    try {
+      var o = { bubbles: true, cancelable: true, key: "Enter", code: "Enter", keyCode: 13, which: 13 };
+      box.dispatchEvent(new win.KeyboardEvent("keydown", o));
+      box.dispatchEvent(new win.KeyboardEvent("keypress", { bubbles: true, cancelable: true, key: "Enter",
+                                                            code: "Enter", charCode: 13, keyCode: 13, which: 13 }));
+      box.dispatchEvent(new win.KeyboardEvent("keyup", o));
+    } catch (e2) {
+    } finally {
+      if (handle) { try { handle.destruct(); } catch (e3) {} }
+    }
+  }
+
+  /** Nut GUI cua o binh luan (icon may bay giay) -- CHI tim trong form cua o, khong lay nham
+   *  nut "Comment" cua thanh tuong tac bai. */
+  function nutGuiCmt(box) {
+    var form = null;
+    try { form = box.closest("form"); } catch (e) {}
+    if (!form) { return null; }
+    var list = form.querySelectorAll('[role="button"], button');
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i];
+      if (!el.offsetParent || el.getAttribute("aria-disabled") === "true") { continue; }
+      if (/^(comment|bình luận|post|đăng|gửi|send|submit)$/i.test((el.getAttribute("aria-label") || "").trim())) {
+        return el;
+      }
+    }
+    return null;
+  }
+
+  function moTaCmt(el) {
+    if (!el) { return "-"; }
+    var d = describe(el);
+    return d.tag + "[" + (d.role || "") + "] aria='" + d.aria + "' text='" + d.text.slice(0, 40) + "'";
+  }
+
+  /** Chan doan khi khong comment duoc: cac khoi "bai" tren trang trong ra sao (Facebook doi giao dien). */
+  function chanDoanCmt(doc, cmd) {
+    var bai = baiTrenTrangCmt(doc);
+    return bai.slice(0, 6).map(function (b, i) {
+      var r = { height: 0 };
+      try { r = b.getBoundingClientRect(); } catch (e) {}
+      var soO = 0, soNut = 0, soCo = 0;
+      try { soO = b.querySelectorAll('[contenteditable="true"]').length; } catch (e) {}
+      try { soNut = b.querySelectorAll('[role="button"], button').length; } catch (e) {}
+      try { soCo = b.querySelectorAll('[role="button"][aria-label], button[aria-label]').length; } catch (e) {}
+      return "#" + (i + 1) + " " + b.tagName.toLowerCase() + "[" + (b.getAttribute("role") || "")
+        + (b.getAttribute("aria-posinset") ? " pos=" + b.getAttribute("aria-posinset") : "") + "]"
+        + " aria='" + (b.getAttribute("aria-label") || "").slice(0, 40) + "'"
+        + " cao=" + Math.round(r.height || 0) + " khop=" + (khopBaiCmt(b, cmd) ? 1 : 0)
+        + " cmt=" + commentTrongCmt(b).length + " o=" + soO + " nut=" + soNut + "/" + soCo
+        + " link=" + (khopChuCmt(chuCuaCmt(b), hrefCoLinkCmt(b, cmd.link), { link: cmd.link, coLink: true }) ? 1 : 0)
+        + " dau=" + (cmd.dau && coDauCmt(chuCuaCmt(b), [String(cmd.dau)]) ? 1 : 0)
+        + " xemThem=" + (nutXemThemCmt(b) ? 1 : 0) + (b.getAttribute("data-lvc-xem") ? "/đã bấm" : "")
+        // Bo chu "Facebook" lap (Facebook chen de chong do) -> doc duoc chu that cua bai.
+        + " chu='" + chuanCmt(chuCuaCmt(b)).replace(/\b(facebook )+/g, "").slice(0, 90) + "'"
+        + (khopBaiCmt(b, cmd) ? " NUT: " + nhanNutCmt(b) : "");
+    }).join(" || ");
+  }
+
+  /** Nhan cac nut hien trong ``goc`` (aria-label hoac chu ngan) -- de biet Facebook dang goi nut gi. */
+  function nhanNutCmt(goc) {
+    var ra = [], thay = {};
+    var list = [];
+    try { list = goc.querySelectorAll('[role="button"], button, a[role="link"]'); } catch (e) { return ""; }
+    for (var i = 0; i < list.length && ra.length < 30; i++) {
+      var el = list[i];
+      var n = (el.getAttribute("aria-label") || "").trim() || (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 25);
+      if (!n || thay[n]) { continue; }
+      thay[n] = 1;
+      ra.push((el.offsetParent ? "" : "~") + n);
+    }
+    return ra.join(" | ");
+  }
+
+  // Facebook cat caption reel sau dong dau (dong link): chu cua bai nam sau "See more", CHUA co trong
+  // trang -> phai bam mo ra moi do duoc dau (12/2026, page Beltway Brief).
+  var XEM_THEM_CMT = /^(see more|xem thêm)$/i;
+  /** Nut "See more" cua CAPTION bai (bo qua nut cua comment -- comment la [role=article] long trong). */
+  function nutXemThemCmt(bai) {
+    var els = [];
+    try { els = bai.querySelectorAll('[role="button"]'); } catch (e) { return null; }
+    for (var i = 0; i < els.length; i++) {
+      var e = els[i], a = e.closest('[role="article"]');
+      if (!e.offsetParent || (a && a !== bai)) { continue; }
+      if (XEM_THEM_CMT.test(textOf(e))) { return e; }
+    }
+    return null;
+  }
+
+  /** Bai co LINK ma chua thay dau (chu bi cat): bam "See more" moi bai MOT lan. Tra so bai da bam. */
+  function moXemThemCmt(win, bai, cmd) {
+    var n = 0;
+    if (!cmd.coLink || !cmd.dau) { return 0; }
+    for (var i = 0; i < bai.length; i++) {
+      var b = bai[i];
+      if (b.getAttribute("data-lvc-xem")) { continue; }
+      b.setAttribute("data-lvc-xem", "1");
+      if (!khopChuCmt(chuCuaCmt(b), hrefCoLinkCmt(b, cmd.link), { link: cmd.link, coLink: true })) { continue; }
+      var nut = nutXemThemCmt(b);
+      if (nut) { bamVaoO(win, nut); n += 1; }
+    }
+    return n;
+  }
+
+  function khopBaiCmt(bai, cmd) {
+    return khopChuCmt(chuCuaCmt(bai), hrefCoLinkCmt(bai, cmd.link), cmd);
+  }
+
+  function chayCmt(win, doc, cmd) {
+    var lan = 0, toiDa = cmd.cuon || 12;
+    if ((!cmd.dau && !cmd.coLink) || !cmd.chu) {
+      report("comment-failed", "thiếu dấu tìm bài hoặc nội dung comment");
+      return;
+    }
+
+    (function timBai() {
+      var bai = baiTrenTrangCmt(doc);
+      for (var i = 0; i < bai.length; i++) {
+        if (khopBaiCmt(bai[i], cmd)) {
+          report("comment-post-found", "bài thứ " + (i + 1) + "/" + bai.length + " trên trang");
+          moO(bai[i]);
+          return;
+        }
+      }
+      var moThem = moXemThemCmt(win, bai, cmd);
+      if (moThem) {
+        report("comment-xem-them", "bấm 'See more' ở " + moThem + " bài có link để đọc hết caption");
+        win.setTimeout(timBai, 1200);
+        return;
+      }
+      if (lan >= toiDa) {
+        report("comment-chan-doan", chanDoanCmt(doc, cmd));
+        report("comment-no-post", "cuộn " + lan + " lần, " + bai.length
+               + " bài trên trang, không bài nào có link/caption này");
+        return;
+      }
+      lan += 1;
+      try { win.scrollBy(0, Math.round((win.innerHeight || 800) * 0.9)); } catch (e) {}
+      win.setTimeout(timBai, 1800);
+    })();
+
+    function moO(bai) {
+      if (daCoCmt(bai, cmd)) { report("comment-exists", "bài đã có comment chứa link"); return; }
+      var box = oCmt(bai);
+      var nut = nutCmt(bai);
+      if (box) { goVao(bai, box, nut); return; }
+      if (!nut) {
+        report("comment-chan-doan", chanDoanCmt(doc, cmd));
+        report("comment-no-box", "bài không có ô/nút bình luận — nút trong bài: "
+               + Array.prototype.slice.call(bai.querySelectorAll('[role="button"]'), 0, 12)
+                   .map(function (b) { return (b.getAttribute("aria-label") || textOf(b)).slice(0, 30); }).join(" | "));
+        return;
+      }
+      try { nut.scrollIntoView({ block: "center" }); } catch (e) {}
+      bamVaoO(win, nut);
+      var cho = 0;
+      (function doiO() {
+        var hop = openDialog(doc);
+        if (hop && daCoCmt(hop, cmd)) { report("comment-exists", "bài đã có comment chứa link"); return; }
+        var b = oCmt(bai) || oCmt(hop);
+        if (b) { choCmtHien(hop || bai, b, bai, nut); return; }
+        if (cho >= 8) { report("comment-no-box", "bấm " + moTaCmt(nut) + " mà không thấy ô bình luận"); return; }
+        cho += 1;
+        win.setTimeout(doiO, 1000);
+      })();
+    }
+
+    // Bai DA CO comment: o soan hien truoc, comment tai sau -> doi comment hien (toi 6 giay) roi moi
+    // xet link da co chua. Khong doi thi tool chay lai sau khi da comment se comment TRUNG.
+    function choCmtHien(khung, b, bai, nut) {
+      var can = soCmtCmt(nut) > 0, n = 0;
+      (function lap() {
+        if (daCoCmt(khung, cmd) || daCoCmt(bai, cmd)) { report("comment-exists", "bài đã có comment chứa link"); return; }
+        if (can && !commentTrongCmt(khung).length && !commentTrongCmt(bai).length && n < 6) {
+          n += 1;
+          win.setTimeout(lap, 1000);
+          return;
+        }
+        goVao(khung, b, nut);
+      })();
+    }
+
+    // Che do THU (soi giao dien, khong gui): bao o/nut tim duoc; bat tag thi go thu @followers,
+    // chon goi y, bao trong o hien gi roi XOA o. Khong bao gio gui comment.
+    function moTaThu(khung, box, nut) {
+      return "THỬ (không gửi): ô " + moTaCmt(box) + " | nút " + moTaCmt(nut)
+             + " | " + commentTrongCmt(khung).length + " comment đang hiện";
+    }
+
+    function goVao(khung, box, nut) {
+      // Che do THU: khong tag thi chi mo ta o; co tag thi chay tron (tag, go CTA) roi XOA, khong gui.
+      if (cmd.thu && !cmd.tag) { report("comment-thu", moTaThu(khung, box, nut)); return; }
+      try { box.scrollIntoView({ block: "center" }); } catch (e) {}
+      var muon = String(cmd.chu).replace(/\s+/g, " ").trim();
+      var moc = chuanCmt(muon.slice(0, 25));
+      // coTag: trong o dang co tag @followers; tagBao: duoi bao cao cho Python (fbbusiness.DAU_TAG).
+      var coTag = false, tagBao = "";
+      function oHien() { return oThat(win, doc, box); }
+      function daVao() { return chuanCmt(boxText(oHien())).indexOf(moc) !== -1; }
+      function boTagBao(lyDo) {
+        coTag = false;
+        tagBao = " [không tag: " + lyDo + "]";
+        report("comment-tag-bo", lyDo);
+      }
+
+      if (cmd.tag) {
+        // Tag TRUOC cau CTA (nguoi dung chot 13/12). Facebook gioi han -> bo tag, van comment.
+        ganTag(win, doc, box, function (ok, lyDo) {
+          if (ok) { coTag = true; tagBao = " [tag @followers]"; }
+          else { boTagBao(lyDo); }
+          goChu();
+        });
+      } else {
+        goChu();
+      }
+
+      function goChu() {
+        var cach = [textInputInsert, typeInsert, pasteInsert];
+        var i = 0;
+        (function thuGo() {
+          if (i >= cach.length) {
+            if (coTag) {
+              // Het cach ma chu khong vao sau tag: bo tag, go lai tu dau KHONG tag (van comment).
+              xoaOSoan(win, doc, oHien());
+              boTagBao("gõ chữ sau tag không vào ô");
+              i = 0;
+              thuGo();
+              return;
+            }
+            report("comment-type-failed", "gõ " + cach.length + " cách mà ô vẫn trống: " + moTaCmt(box));
+            return;
+          }
+          var chuTruoc = chuanCmt(boxText(oHien()));
+          // Co tag: dau cach sau tag da duoc ganTag go THAT -> chi go cau CTA + link.
+          try { cach[i](win, doc, box, muon); }
+          catch (e) { report("comment-loi-go", String(e).slice(0, 80)); }
+          i += 1;
+          win.setTimeout(function () {
+            if (!daVao()) {
+              // O KHONG DOI (cach nay khong vao gi): thu cach sau, GIU tag (do that 13/12: textInput khong
+              // vao o co tag). O da doi thi xoa truoc khi go lai (tranh chu doi) -> mat tag (neu co).
+              if (chuanCmt(boxText(oHien())) === chuTruoc) {
+                thuGo();
+                return;
+              }
+              xoaOSoan(win, doc, oHien());
+              if (coTag) { boTagBao("gõ chữ sau tag làm hỏng ô"); }
+              thuGo();
+              return;
+            }
+            if (cmd.thu) { thuXong(); return; }
+            gui();
+          }, 700);
+        })();
+      }
+
+      function thuXong() {
+        // Che do THU khong bao gio gui: da go xong (kem tag neu co) -> bao trang thai o roi xoa.
+        var o = oHien();
+        var kq = moTaThu(khung, box, nut) + " | " + (coTag ? "có tag @followers" : "không tag" + tagBao)
+                 + " | ô: '" + boxText(o).slice(0, 90) + "' | lexical: " + tomTatLexical(o);
+        xoaOSoan(win, doc, o);
+        report("comment-thu", kq);
+      }
+
+      function gui() {
+        // Danh dau TRUOC khi gui: trang tai lai giua chung -> onPage khong go/gui lan hai.
+        try { win.sessionStorage.setItem("lvc_cmt", String(cmd.ma || "1")); } catch (e) {}
+        enterCmt(win, oHien());
+        var giay = 0, daBamNut = false;
+        (function kiem() {
+          giay += 1;
+          var con = daVao();
+          if (!con) {
+            var thay = daCoCmt(khung, cmd) || daCoCmt(openDialog(doc), cmd);
+            if (thay || giay >= 4) {
+              report("comment-done", (thay ? "comment đã hiện dưới bài" : "ô bình luận đã trống sau khi gửi")
+                     + tagBao);
+              return;
+            }
+          } else if (giay === 4 && !daBamNut) {
+            var n = nutGuiCmt(oHien());
+            if (n) { daBamNut = true; bamVaoO(win, n); }
+            else { enterCmt(win, oHien()); }
+          }
+          if (giay >= 15) {
+            if (coTag) {
+              // Facebook khong nhan comment kem tag (het luot trong ngay...): xoa, gui lai KHONG tag.
+              boTagBao("gửi kèm tag không được, gửi lại không tag");
+              xoaOSoan(win, doc, oHien());
+              try { win.sessionStorage.removeItem("lvc_cmt"); } catch (e) {}
+              win.setTimeout(goChu, 800);
+              return;
+            }
+            report("comment-failed", "đã gõ nhưng Enter / nút gửi không gửi được (chữ còn trong ô)");
+            return;
+          }
+          win.setTimeout(kiem, 1000);
+        })();
+      }
+    }
+  }
+
+  // ---------------------------------------------------- tag @followers truoc cau CTA trong comment
+  // Facebook gioi han (~1 lan/ngay/Page): khi do khong hien goi y, hoac goi y bao gioi han.
+  // Goi y that (13/12): "@followers Some followers might receive..." dung dau, kem cac Page co chu
+  // "94K followers" -> PHAI bat dau bang "@" moi la goi y tag.
+  var TAG_FOLLOW = /^\s*@(followers|người theo dõi)/i;
+  var TAG_GIOI_HAN = /(limit|giới hạn|can't|cannot|không thể)/i;
+
+  /** Go "@followers" vao o binh luan roi CHON goi y cua Facebook (thanh tag that, khong phai chu).
+   *  xong(true, "") khi da chon; xong(false, ly_do) khi khong tag duoc -- o da duoc xoa sach.
+   *
+   *  Do that 13/12: bam chuot gia (dispatchEvent), Tab gia, Enter gia deu KHONG chon duoc goi y (Facebook
+   *  bo qua su kien gia). Firefox 154 khong cho process script chuot tong hop; chuot native thi dieu khien
+   *  CHUOT WINDOWS THAT (bam nham cua so khac) -> cam. Chon bang Tab THAT (phimTip): Tab khong bao gio gui
+   *  comment. Enter (phim GUI) bo han. Chon xong go them dau cach THAT de ra khoi tag (xem kiemSauChon). */
+  function ganTag(win, doc, box, xong) {
+    var cachGo = [textInputInsert, typeInsert, perCharInsert];
+    var cho = 0, lanThu = 0;
+    function oHien() { return oThat(win, doc, box); }
+    function conChuThuong() { return boxText(oHien()).indexOf("@followers") !== -1; }
+    function boTag(lyDo) {
+      report("comment-tag-chan-doan", lyDo + " | " + chanDoanTag(doc, oHien(), goiYTag(doc)));
+      xoaOSoan(win, doc, oHien());
+      win.setTimeout(function () { xong(false, lyDo); }, 400);
+    }
+
+    // Goi y con dang tai / bam truot: xoa, go lai, thu them toi da 2 lan.
+    function thuLai(lyDo) {
+      if (lanThu < 2) {
+        lanThu += 1;
+        report("comment-tag-chan-doan", "thử lại " + lanThu + ": " + lyDo + " | " + chanDoanTag(doc, oHien(), goiYTag(doc)));
+        xoaOSoan(win, doc, oHien());
+        win.setTimeout(function () { goTag(0); }, 800);
+        return;
+      }
+      boTag(lyDo);
+    }
+
+    function goTag(i) {
+      if (i >= cachGo.length) { boTag("gõ @followers không vào ô"); return; }
+      if (i > 0) { xoaOSoan(win, doc, oHien()); }
+      try { cachGo[i](win, doc, box, "@followers"); } catch (e) {}
+      win.setTimeout(function () {
+        if (!conChuThuong()) { goTag(i + 1); return; }
+        cho = 0;
+        doiGoiY();
+      }, 500);
+    }
+    goTag(0);
+
+    function doiGoiY() {
+      var op = goiYTag(doc);
+      if (op) {
+        var chu = textOf(op);
+        if (TAG_GIOI_HAN.test(chu)) { boTag("Facebook báo giới hạn: " + chu.slice(0, 60)); return; }
+        win.setTimeout(chonGoiY, 700);             // doi goi y tai xong roi moi bam
+        return;
+      }
+      if (cho >= 10) {
+        boTag("không thấy gợi ý @followers (Facebook giới hạn hoặc Page chưa dùng được)");
+        return;
+      }
+      cho += 1;
+      win.setTimeout(doiGoiY, 500);
+    }
+
+    function chonGoiY() {
+      // Tab chon goi y DANG SANG: sang nham Page khac ("... Page · 94K followers") la tag nham Page.
+      if (!laGoiYTag(goiYSang(doc))) { thuLai("gợi ý đang sáng không phải @followers — không dám chọn"); return; }
+      var tieuDiem = layLaiTieuDiem(win, doc);
+      if (tieuDiem) { report("comment-tag-chan-doan", tieuDiem); }
+      var loi = phimTip(win, "Tab", 9);
+      if (loi) { boTag(loi); return; }
+      win.setTimeout(kiemSauChon, 900);
+    }
+
+    function kiemSauChon() {
+      if (!daThanhTag(doc, oHien())) { thuLai("Tab thật không chọn được gợi ý"); return; }
+      // Con tro Lexical dang dung SAU tag: go dau cach THAT de co text node thuong sau tag. Ham go chu
+      // (focusEnd) dat con tro cuoi text node cuoi -- la tag thi chu khong vao (chay that 13/12, 2 page).
+      var a = doc.activeElement;
+      if (!a || !a.isContentEditable) { boTag("ô soạn mất tiêu điểm — không gõ dấu cách (Space sẽ bấm nhầm nút)"); return; }
+      var loi = phimTip(win, " ", 32, "Space");
+      if (loi) { boTag(loi); return; }
+      win.setTimeout(function () {
+        if (!coTagRoiCach(oHien())) { boTag("gõ dấu cách sau tag không được"); return; }
+        report("comment-tag-chon", chanDoanTag(doc, oHien(), null));
+        xong(true, "");
+      }, 400);
+    }
+  }
+
+  /** O soan da co TAG: hop goi y da dong va trinh soan Lexical co node KHONG phai "text" mang chu
+   *  "followers". Do that 13/12: chua chon la `text '@followers'`; chon duoc la `actor '@followers'`
+   *  (segmented, co entityType/id/uri). Khong doc duoc Lexical -> coi nhu chua tag (comment khong tag). */
+  function daThanhTag(doc, o) {
+    if (!o || goiYTag(doc)) { return false; }
+    var ds = nutLexical(o) || [];
+    for (var i = 0; i < ds.length; i++) { if (laNutTag(ds[i])) { return true; } }
+    return false;
+  }
+
+  function laNutTag(n) { return n.type !== "text" && /followers|người theo dõi/i.test(n.text); }
+
+  /** Sau tag da co text node THUONG bat dau bang dau cach -> chu go tiep vao do, khong vao trong tag. */
+  function coTagRoiCach(o) {
+    var ds = nutLexical(o) || [], tag = -1;
+    for (var i = 0; i < ds.length; i++) { if (laNutTag(ds[i])) { tag = i; } }
+    for (var j = tag + 1; tag >= 0 && j < ds.length; j++) {
+      if (ds[j].type === "text" && /^\s/.test(ds[j].text)) { return true; }
+    }
+    return false;
+  }
+
+  /** Goi y dang sang (aria-selected) trong hop goi y. */
+  function goiYSang(doc) {
+    try {
+      var list = doc.querySelectorAll('[role="option"][aria-selected="true"]');
+      for (var i = 0; i < list.length; i++) { if (list[i].offsetParent) { return list[i]; } }
+    } catch (e) {}
+    return null;
+  }
+
+  function laGoiYTag(el) { return !!el && TAG_FOLLOW.test(textOf(el)); }
+
+  /** Phim THAT (isTrusted) qua nsITextInputProcessor: di vao o dang co tieu diem cua TAB NAY nhu nguoi go,
+   *  khong dung ban phim / chuot cua Windows. Tra "" khi da gui, khong thi ly do. */
+  function phimTip(win, key, ma, code) {
+    try {
+      var tip = Components.classes["@mozilla.org/text-input-processor;1"]
+        .createInstance(Components.interfaces.nsITextInputProcessor);
+      if (!tip.beginInputTransactionForTests(win)) { return "bộ phím thật đang bận"; }
+      var ev = new win.KeyboardEvent("", { key: key, code: code || key, keyCode: ma });
+      tip.keydown(ev);
+      tip.keyup(ev);
+      return "";
+    } catch (e) {
+      return "phím thật ném lỗi: " + String((e && e.message) || e).slice(0, 160);
+    }
+  }
+
+  /** Chan doan khi khong chon duoc goi y: trong o co gi, cac goi y (aria-selected), the goi y. */
+  function chanDoanTag(doc, o, op) {
+    var ds = [];
+    try {
+      var list = doc.querySelectorAll('[role="option"]');
+      for (var i = 0; i < list.length && ds.length < 6; i++) {
+        if (!list[i].offsetParent) { continue; }
+        ds.push((list[i].getAttribute("aria-selected") === "true" ? "*" : "") + textOf(list[i]).slice(0, 40));
+      }
+    } catch (e) {}
+    var the = "";
+    try { the = String(op ? op.outerHTML : "").replace(/\s+/g, " ").slice(0, 260); } catch (e2) {}
+    var html = "";
+    try { html = String(o.innerHTML || "").replace(/\s+/g, " ").slice(0, 260); } catch (e3) {}
+    return "ô='" + boxText(o).slice(0, 60) + "' | gợi ý: " + ds.join(" / ") + " | thẻ: " + the + " | html ô: " + html
+      + " | lexical: " + tomTatLexical(o);
+  }
+
+  /** Cac node co chu trong trinh soan Lexical cua o (doc trang thai that qua __lexicalEditor cua goc
+   *  trinh soan): [{type, text}], null neu khong doc duoc. */
+  function nutLexical(o) {
+    try {
+      var el = o;
+      while (el && !el.wrappedJSObject.__lexicalEditor) { el = el.parentElement; }
+      if (!el) { return null; }
+      var ra = [];
+      (function di(n, sau) {
+        if (!n || sau > 8) { return; }
+        if (n.text != null) { ra.push({ type: String(n.type), text: String(n.text) }); }
+        var c = n.children || [];
+        for (var i = 0; i < c.length; i++) { di(c[i], sau + 1); }
+      })(el.wrappedJSObject.__lexicalEditor.getEditorState().toJSON().root, 0);
+      return ra;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function tomTatLexical(o) {
+    var ds = nutLexical(o);
+    if (!ds) { return "không đọc được"; }
+    return ds.map(function (n) { return n.type + "'" + n.text.slice(0, 24) + "'"; }).join(" ; ") || "(trống)";
+  }
+
+  /** Goi y "@followers" dang hien trong hop goi y cua o soan. */
+  function goiYTag(doc) {
+    var list = [];
+    try { list = doc.querySelectorAll('[role="listbox"] [role="option"], [role="option"]'); } catch (e) { return null; }
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].offsetParent && TAG_FOLLOW.test(textOf(list[i]))) { return list[i]; }
+    }
+    return null;
+  }
+
   function runCommand(win, cmd) {
     var doc = win.document;
     if (cmd.action === "health") { khamTrang(win, doc, cmd); return; }
@@ -2652,7 +3288,7 @@ if (typeof sendAsyncMessage === "function") {
     // CHAN NGON NGU LA: cac buoc dang bai do nut theo chu Viet/Anh. Giao dien dang
     // la thu tieng khac (da gap Tay Ban Nha, Hebrew) thi do sai nut -> phai doi
     // ngon ngu TRUOC, khong dang lieu.
-    if (cmd.action === "upload" || cmd.action === "group") {
+    if (cmd.action === "upload" || cmd.action === "group" || cmd.action === "comment") {
       var lg = "";
       try { lg = String(doc.documentElement.getAttribute("lang") || ""); } catch (eL) {}
       var goc_lg = lg.split("-")[0].toLowerCase();
@@ -2663,6 +3299,17 @@ if (typeof sendAsyncMessage === "function") {
     }
     if (cmd.action === "setlang") {
       doiNgonNgu(win, doc, cmd);
+      return;
+    }
+    if (cmd.action === "comment") {
+      // Trang tai lai SAU KHI da bam gui -> khong go/gui lan hai (comment trung).
+      var da = "";
+      try { da = win.sessionStorage.getItem("lvc_cmt") || ""; } catch (eS) {}
+      if (da && da === String(cmd.ma || "1")) {
+        report("comment-done", "đã gửi comment trước khi trang tải lại");
+        return;
+      }
+      chayCmt(win, doc, cmd);
       return;
     }
     if (cmd.action === "langscan") {
@@ -4199,7 +4846,10 @@ if (typeof sendAsyncMessage === "function") {
     var truc_tiep = (cmd.action === "group" && cmd.dich
                      && /^https:\/\/(www|web)\.facebook\.com\//.test(href)
                      && href.indexOf("facebook.com/groups/") === -1);
-    if (!lenh_moi_noi && !truc_tiep
+    // Comment link duoi bai fanpage (dung ten Page): chay tren trang fanpage o www.facebook.com.
+    var binh_luan = (cmd.action === "comment"
+                     && /^https:\/\/(www|web)\.facebook\.com\//.test(href));
+    if (!lenh_moi_noi && !truc_tiep && !binh_luan
         && href.indexOf("business.facebook.com") === -1
         && href.indexOf("facebook.com/groups/") === -1) { return; }
 

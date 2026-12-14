@@ -550,3 +550,49 @@ nhắn tin AI) · `khac` (đổi tên file, extension, cache).
 - He qua: can token page/user (pages_manage_posts, pages_read_engagement) do nguoi dung dan; token luu data/ (gitignore),
   che khi hien. Khong xoa duoc anh dai dien/anh bia/story highlight (API tu choi -> ghi loi, di tiep).
 - Thuoc xb01 (core + mo-dun, Graph gia), xb02 (UI). Live: kc/xb_that.py can token that (gated).
+
+---
+# Bo sung 2026-12-12 — Gan link bai web khi dang video fanpage (ADR-030)
+- Boi canh: sep giao gan link bai web (dang `https://<domain>/6022/12/`, khong mang ma/ten bai) vao (1) dong dau
+  caption luc dang va (2) mot comment duoi bai dung ten Page. Ten file video mang ma (`H121201`, `H121201_01 ...`)
+  hoac chi co tieu de; link thi khong -> may khong tu doan duoc.
+- Quyet dinh ghep: moi job co o dan `bang_link` (`khoa | link`, nhan ca tab tu Excel). core/link_bai ghep LUC DANG:
+  khoa khop TRON ranh gioi trong ten file hoac file .txt kem, khoa trung ten file thang, roi khoa dai nhat thang;
+  hai khoa dai bang nhau ma link khac -> "trung", khong gan. Khong co link -> van dang, nhat ky canh bao.
+- Bo sung 13/12 (kieu 1): link ghi SAN trong file .txt cua video (link http dau tien, bo dau cau dinh duoi) thang bang;
+  chi dong sua tay (khoa = nguyen ten file) thang txt. Caption da chua link thi chuyen CA DONG co link len dau, giu
+  chu nguoi dung viet tren dong do (link_bai.gan_caption). Link o cuoi caption -> dau tim bai la 8 chu TRUOC link.
+- Bo sung 13/12 (CTA + tag): bo mau rieng tung trang (`mau_link`/`mau_comment`). Cau CTA (chu truoc link) luu theo
+  NHOM trang trong file index (`AutoUpManager.cta_nhom`, khoa `<kind>|<tab>|<nhom>`, nhom "" = chua phan nhom):
+  danh sach moi dong mot cau, boc ngau nhien / theo thu tu. MOI BAI boc MOT cau dung cho CA caption lan comment.
+  Con tro "theo thu tu" rieng tung trang (`cta_idx` trong file job), chi tang khi dang duoc. Caption kieu 1 (link
+  san trong txt) giu dong cua txt, comment van dung CTA nhom. Chuyen may mang theo `cta_nhom`.
+- Tag @followers (tuy chon theo nhom): agent go "@followers" roi CHON goi y cua Facebook truoc cau CTA. Facebook gioi
+  han (~1 lan/ngay/Page) -> khong hien goi y / goi y bao gioi han / gui kem tag khong duoc -> xoa o, comment KHONG tag
+  (khong bao loi). Agent ghi "[tag @followers]" vao comment-done -> Python bao "co tag". Facebook co the cho chon
+  nhung lang le khong bao ai khi qua luot: tool khong nhin thay truong hop nay. Do that 13/12: lan tag THU HAI trong
+  ngay tren cung Page van hien goi y, khong co chu gioi han, chon duoc binh thuong.
+  Cach CHON goi y (do that 13/12, Firefox 154): bam DOM / Tab gia / Enter gia deu bi Facebook bo qua; process script
+  khong co chuot tong hop (sendMouseEvent/synthesizeMouseEvent), chuot native thi dieu khien chuot Windows that -> cam.
+  Dung Tab THAT qua nsITextInputProcessor (`phimTip`), chi khi goi y DANG SANG la @followers; Tab khong bao gio gui
+  comment. Xac nhan bang trang thai Lexical (`__lexicalEditor`): chu tron la node `text`, tag that la node `actor`
+  (segmented, co entityType/id/uri). Khong dung class CSS (doi theo ban build).
+  Chon xong go dau cach THAT (phimTip) ngay, khi con tro Lexical con dung sau tag: ham go chu (focusEnd) dat con tro
+  cuoi text node cuoi = BEN TRONG tag -> chu khong vao. Cach go nao khong lam doi o thi thu cach sau, GIU tag
+  (textInput khong vao o co tag, execCommand vao duoc). Che do `thu` co tag chay tron (tag, go CTA) roi xoa o.
+- Quyet dinh comment: BANG TRINH DUYET cua acc (fbbusiness.comment_bai + action "comment" cua fbupload_agent.js),
+  cookie `i_user` = id trang -> dung ten Page. KHONG Graph: lay token tu cookie tung lam acc bi checkpoint
+  (page_thong_ke.BAT=False, 25/11), va requests mang UA Chrome trong khi profile la Firefox.
+- Bai hen gio: core/cho_comment ghi hang cho `data/cho_comment.json`, quay lai sau gio hen 3 phut; tool tat thi lan
+  mo sau comment bu (qua 7 ngay thi bo). Thu lai 5/10/20/40/60 phut roi bao "comment tay". Dung CHUNG khoa acc voi
+  luot dang; trinh duyet acc dang mo thi de luot sau (khong tat ngang cua nguoi dung).
+- Tim bai: PHAI co link (khi caption co link) VA 8 chu ngay sau link (cho_comment.dau_hieu). Chi do link thi cac
+  video dung chung link (phan _01, _02) khop nham bai cu da co comment -> bao "da co" sai. Reel trong trang Page
+  chi hien dong link, chu bai nam sau "See more" (chua co trong DOM) -> agent bam "See more" cua caption roi xet lai.
+- Chong trung: agent xet link da co duoi bai truoc khi go (bai da co comment thi bam nut binh luan, doi comment tai);
+  sessionStorage giu dau khi trang tai lai sau luc gui.
+- Thu that 12/12 (page Beltway Brief): Business Suite nhan link o dong dau caption; comment dung ten Page 19 giay;
+  chay lai thi bao "da_co". Nhan nut that: "Comment on <Page>'s post, 1 comment" (tests/test_agent_comment).
+- Thu that 12/12 chieu, duong cua job (dang THANG + nhan AI): Beltway Brief dang ngay -> comment dung bai moi du bai cu
+  cung link da co comment, do lai bao "da_co"; Unit Global Report (giao dien "Reel settings") hen gio voi link o dong
+  dau. Hen gio duoi ~20 phut thi o gio Reel khong nhan -- tool da chan duoi 30 phut (lich_dang.AN_TOAN_MAC_DINH).

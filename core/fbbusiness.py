@@ -514,6 +514,95 @@ def upload_truc_tiep(manager, account, dich: str, page_id: str, video_path: str,
                         random_bg=False, dich=dich, url=url, nhan_ai=nhan_ai, lich=lich)
 
 
+class ChuaThayBai(BusinessError):
+    """Trang Page chưa có bài mang link/caption này (chưa lên sóng, video chưa xử lý xong)."""
+
+
+#: Agent ghi đuôi này vào "comment-done" khi comment có tag @followers (khớp fbupload_agent.js).
+DAU_TAG = "[tag @followers]"
+
+
+def comment_bai(manager, account, page_id: str = "", *, link: str, dau: str, chu: str,
+                co_link: bool = True, thu: bool = False, tag: bool = False,
+                log: Optional[Callable[[str], None]] = None,
+                timeout: float = 240.0, pid: str = "") -> str:
+    """Comment ``chu`` dưới bài vừa đăng trên fanpage, ĐỨNG TÊN PAGE, bằng trình duyệt của acc.
+
+    Không Graph, không lấy token (lấy token từng làm acc bị checkpoint, xem page_thong_ke): mở
+    Firefox của acc qua proxy của acc với cookie ``i_user`` = id trang, agent tìm trên trang Page
+    bài có ``dau`` (chữ đã chuẩn hoá, link_bai.chuan) hoặc ``link``, rồi gõ comment.
+
+    Bài cần comment: có ``dau`` (vài chữ đầu bài, cho_comment.dau_hieu) VÀ, khi ``co_link``, có link.
+
+    ``tag``: gõ @followers trước ``chu`` (người dùng chốt 13/12). Facebook giới hạn (không hiện gợi
+    ý / không nhận) thì agent bỏ tag, vẫn comment ``chu``.
+
+    Trả "xong" / "xong_tag" (comment có tag) / "da_co" (link đã có sẵn dưới bài -- không comment
+    trùng) / "THỬ: ..." khi ``thu`` (tìm bài và ô bình luận; có ``tag`` thì gõ thử cả tag + ``chu`` rồi
+    xoá ô; không bao giờ gửi). Ném ChuaThayBai hoặc
+    BusinessError.
+    """
+    from . import fblocale
+
+    noi = log or (lambda _m: None)
+    # Tìm id trang TRƯỚC khi đụng vào trình duyệt: không ra thì thôi, không tắt gì của acc.
+    pid = str(pid or "").strip() or id_trang_moi(account, page_id)
+    if not pid:
+        raise BusinessError(f"Không tìm ra ID trang của fanpage {page_id} — kiểm tra lại "
+                            "ID fanpage và phiên đăng nhập của acc.")
+    profile = manager.profile_dir(account)
+    manager.close(account, wait=10.0)
+    clear(profile)
+    # ma: agent nhớ trong sessionStorage -> trang tự tải lại sau khi gửi thì không gõ lần hai.
+    put_command(profile, action="comment", link=link, dau=dau, chu=chu, coLink=bool(co_link),
+                thu=bool(thu), tag=bool(tag), ma=str(int(time.time() * 1000)))
+    dat_quyen_page(profile, pid)
+    noi(f"mở trang fanpage (quyền page {pid}) để comment link...")
+    manager.launch(account, url=f"https://www.facebook.com/profile.php?id={pid}")
+
+    XONG = {"comment-done", "comment-exists", "comment-thu"}
+    KHONG_THAY = "comment-no-post"
+    HONG = {"comment-no-box", "comment-type-failed", "comment-failed", "error", LANG_STATE}
+    nhan_hoso = f"comment-{pid}"
+    try:
+        xong = wait_state(profile, XONG | HONG | {KHONG_THAY} | set(ACC_STATES), timeout=timeout,
+                          app_dir=app_dir_cua(manager, account))
+        if xong is None:
+            _ho_so(manager, account, nhan_hoso, "trang không phản hồi")
+            raise BusinessError("Trang fanpage không phản hồi.")
+        state, chi_tiet = xong.get("state"), xong.get("detail") or ""
+        if state == BROWSER_GONE:
+            raise BusinessError(f"Trình duyệt đã đóng giữa chừng — {chi_tiet}.")
+        if state in ACC_STATES:
+            raise BusinessError(f"{ACC_STATES[state]} — {chi_tiet}")
+        if state == LANG_STATE:
+            raise BusinessError(f"{LANG_MARK}: giao diện đang là '{chi_tiet or '?'}' — phải đổi "
+                                "sang tiếng Anh hoặc tiếng Việt.")
+        if state == KHONG_THAY:
+            # Chuyện thường (bài chưa lên sóng) -> không chụp hồ sơ lỗi mỗi lượt thử lại.
+            raise ChuaThayBai(chi_tiet)
+        if state in HONG:
+            _ho_so(manager, account, nhan_hoso, f"{state}: {chi_tiet}")
+            raise BusinessError(f"{state}: {chi_tiet}".strip(": "))
+    finally:
+        noi("đóng trình duyệt")
+        try:
+            manager.close(account, wait=15.0)
+        except OSError:
+            pass
+        # Lệnh còn sót sẽ tự chạy lại lần sau mở trình duyệt; quyền Page trả về cá nhân.
+        clear(profile)
+        fblocale.bo_quyen_page(profile)
+
+    if state == "comment-thu":
+        return chi_tiet if chi_tiet.startswith("THỬ") else f"THỬ: {chi_tiet}"
+    if state == "comment-exists":
+        noi("link đã có sẵn dưới bài — không comment lại")
+        return "da_co"
+    noi(f"đã comment ({chi_tiet})")
+    return "xong_tag" if DAU_TAG in chi_tiet else "xong"
+
+
 def health_check(manager, account, page_id: str, timeout: float = 150.0) -> tuple:
     """Kham composer: mo len xem cac bo phan quen thuoc con khong. KHONG dang gi.
 

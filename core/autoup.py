@@ -288,6 +288,18 @@ def parse_group_id(text: str) -> str:
 #: Kieu trang LUON dang thang (khong qua Business Suite, dung o soan "Ban dang nghi gi?"):
 #: "canhan" = len trang ca nhan acc. Fanpage ("page") thi dang thang khi bat Gan nhan AI.
 KIND_TRUC_TIEP = ("canhan",)
+
+#: Cau CTA cua mot NHOM trang (nguoi dung chot 13/12): "ds" moi dong mot cau, boc "ngau_nhien" hay
+#: "thu_tu"; "tag" = go @followers truoc cau CTA trong comment. Nhom chua dat -> nhu truoc day.
+CTA_MAC_DINH = {"ds": "👉 {link}", "cach": "ngau_nhien", "tag": False}
+
+
+def lam_sach_cta(raw) -> dict:
+    """Cai dat CTA doc tu file / giao dien -> dung khuon (gia tri la thi ve mac dinh)."""
+    if not isinstance(raw, dict) or not raw:
+        return dict(CTA_MAC_DINH)
+    cach = raw.get("cach") if raw.get("cach") in ("ngau_nhien", "thu_tu") else "ngau_nhien"
+    return {"ds": str(raw.get("ds") or ""), "cach": cach, "tag": bool(raw.get("tag"))}
 #: Cach dang cua trang "page" / "lich" khi bat Gan nhan AI: dang thang len fanpage. Gan nhan AI chi lam
 #: duoc khi dang thang, nen hai viec nay la MOT cong tac.
 CACH_TRUC_TIEP = "truc_tiep"
@@ -393,6 +405,15 @@ class AutoUpConfig:
     #: 3 = moi khung gio dat luon 3 bai cho 3 ngay lien tiep roi nghi du 3 ngay.
     so_ngay_dat_lich: int = 1
 
+    # --- LINK BAI WEB (core/link_bai.py, core/cho_comment.py) -- chi trang fanpage "page" / "lich" ---
+    #: Bang "ma | link" nguoi dung dan (giu nguyen van). Ghep luc DANG, khong luc dan.
+    bang_link: str = ""
+    #: Gan link len DONG DAU caption khi dang (nguoi dung chot 12/12).
+    link_caption: bool = False
+    #: Comment link duoi bai, DUNG TEN PAGE, sau khi bai len song.
+    link_comment: bool = False
+    # Cau CTA truoc link (+ tag @followers) luu theo NHOM trang: AutoUpManager.cta_nhom.
+
     def label(self) -> str:
         if self.target_kind == "group":
             if self.group_name:
@@ -419,6 +440,11 @@ class AutoUpConfig:
     def is_canhan(self) -> bool:
         """Dang thang len TRANG CA NHAN cua acc (khong can ID fanpage)."""
         return self.target_kind == "canhan"
+
+    @property
+    def dung_link(self) -> bool:
+        """Trang fanpage co bat gan link (caption hoac comment). Nhom / trang ca nhan: khong."""
+        return self.target_kind in ("page", "lich") and (self.link_caption or self.link_comment)
 
     @property
     def is_lich(self) -> bool:
@@ -586,6 +612,14 @@ class AutoUploader:
         #: Nguoi goi (App) cai vao: ghi TRANG THAI GAN NHAT cua mot acc ra bang Quan ly acc
         #: -- ghi_trang_thai(acc_id, ma, chu). Job khong giu kho acc nen phai nho ra ngoai.
         self.ghi_trang_thai: Optional[Callable[[str, str, str], None]] = None
+        #: Manager cai vao: hang cho comment link duoi bai (core.cho_comment.HangCho).
+        self.cho_comment = None
+        #: Gio HEN (UTC, epoch) cua luot dang dang chay -- bao_gio_hen ghi, upload_now dat lai.
+        self._hen_utc: Optional[float] = None
+        #: Manager cai vao: cai dat CTA cua NHOM chua trang nay (lam_sach_cta). None -> mac dinh.
+        self.lay_cta: Optional[Callable[[], dict]] = None
+        #: Con tro cau CTA "theo thu tu" cua RIENG trang nay = so bai co link da dang duoc.
+        self._cta_idx = 0
         self.load()
 
     # ---- luu / doc ---------------------------------------------------
@@ -631,6 +665,10 @@ class AutoUploader:
         #: Ngay BAT DAU cua dot dat lich hien tai ("YYYY-MM-DD"). Dot keo dai so_ngay_lich()
         #: ngay ke tu moc nay; het dot moi mo dot moi (xem dot_bat_dau).
         self._dot_bat_dau = str(raw.get("dot_bat_dau") or "")
+        try:
+            self._cta_idx = max(0, int(raw.get("cta_idx") or 0))
+        except (TypeError, ValueError):
+            self._cta_idx = 0
 
     def save(self) -> None:
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
@@ -653,6 +691,7 @@ class AutoUploader:
             "vi_tri_bat_dau": int(getattr(self, "_vi_tri_bat_dau", 1) or 1),
             "dot_bat_dau": str(getattr(self, "_dot_bat_dau", "") or ""),
             "tz_acc": getattr(self, "_tz_acc", {}),
+            "cta_idx": int(getattr(self, "_cta_idx", 0) or 0),
         }
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
@@ -931,6 +970,7 @@ class AutoUploader:
     def bao_gio_hen(self, hen: dict) -> None:
         """Ghi nhat ky bai sap duoc hen vao luc nao, du ca gio page / gio may / gio trinh duyet."""
         from core import lich_dang as ld
+        self._hen_utc = hen.get("utc")            # bai hen gio: comment link SAU gio nay
         self.note("Hẹn đăng lúc " + ld.cau_gio_hen(hen), ok=True)
 
     def khung_dang_thu(self, now: Optional[datetime] = None) -> Optional[dict]:
@@ -1660,7 +1700,9 @@ class AutoUploader:
                 "ben_do": ben_do.strftime("%d/%m %H:%M"),
                 "gio_may": gio_may.strftime("%d/%m %H:%M"),
                 "mui_gio_trinh_duyet": mui_gio_trinh_duyet or "",
-                "mui_gio": self.config.mui_gio or ""}
+                "mui_gio": self.config.mui_gio or "",
+                # Luc bai LEN SONG (epoch) -> hang cho comment link biet khi nao quay lai.
+                "utc": _utc.timestamp()}
 
     def lich_con_lai_dot(self, now: Optional[datetime] = None) -> int:
         """So BAI con phai dat trong dot (ca khung hom nay chua chay lan cac ngay sau)."""
@@ -2267,6 +2309,53 @@ class AutoUploader:
             self._bao_console(bao)
         self.save()
 
+    def _link_cho(self, video: str, ten: str, nhan: str) -> str:
+        """Link bai web cua video theo bang link. Khong co / trung khoa -> canh bao, van dang."""
+        from core import link_bai
+        g = link_bai.tim_link(video, self.config.bang_link)
+        if g.cach == "trung":
+            self.note(f"{nhan}⚠️ {ten}: bảng link bị trùng — {g.khoa} cùng khớp mà link khác "
+                      "nhau. Vẫn đăng, không gắn link. Hãy sửa bảng link.", ok=False)
+        elif not g.link:
+            self.note(f"{nhan}⚠️ {ten}: chưa có link trong bảng link — vẫn đăng, không gắn link.",
+                      ok=False)
+        return g.link
+
+    def _cta_bai(self) -> tuple:
+        """(cau CTA, tag @followers) cho MOT bai theo cai dat NHOM cua trang. Caption va comment cua
+        bai dung CHUNG cau nay (nguoi dung chot 13/12)."""
+        from core import link_bai
+        cai = lam_sach_cta(self.lay_cta() if self.lay_cta else None)
+        cau = link_bai.chon_cta(link_bai.ds_cta(cai["ds"]), cai["cach"], self._cta_idx)
+        return cau, cai["tag"]
+
+    def _xep_comment(self, ten: str, link: str, caption: str, acc: str, nhan: str,
+                     cta: Optional[str] = None, tag: bool = False) -> None:
+        """Bai da len (hoac da hen): xep hang cho comment link, dung ten Page (core/cho_comment)."""
+        from core import cho_comment as cc
+        from core import link_bai
+        if self.cho_comment is None:
+            self.note(f"{nhan}⚠️ {ten}: không comment được link — bộ comment chưa chạy.", ok=False)
+            return
+        if not acc:
+            self.note(f"{nhan}⚠️ {ten}: không comment được link — không rõ acc nào đăng bài này.",
+                      ok=False)
+            return
+        pages = [p for p in dict.fromkeys([(self.config.asset_id or "").strip(),
+                                           (self.config.page_id or "").strip()]) if p]
+        bay_gio = time.time()
+        den = (self._hen_utc or bay_gio) + cc.TRE_DAU
+        try:
+            self.cho_comment.them(job_id=self.job_id, ten=ten, acc=acc, pages=pages, link=link,
+                                  chu=link_bai.chu_comment(link, cta), tag=bool(tag),
+                                  dau_hieu=cc.dau_hieu(caption, link), co_link=bool(link in caption),
+                                  dang_luc=bay_gio, den_han=den)
+        except OSError as exc:
+            self.note(f"{nhan}⚠️ {ten}: không ghi được hàng chờ comment link ({exc}).", ok=False)
+            return
+        self.note(f"{nhan}💬 Sẽ comment link dưới bài {ten} lúc "
+                  f"{datetime.fromtimestamp(den).strftime('%H:%M %d/%m')} giờ máy (đứng tên Page).")
+
     def upload_now(self, video: str, moc: str = "") -> Optional[str]:
         """Dang mot video ngay. Dung chung cho canh gio va nut "Chay thu".
 
@@ -2293,6 +2382,13 @@ class AutoUploader:
             video, fbupload.kind_of(video),
             fallback_ten=not self.config.is_group)
         nhan = f"Mốc {moc}: " if moc else ""
+        self._hen_utc = None
+        # Link bai web: gan SAU spintax (caption_for da xao) -> dau {} trong link khong bi xao.
+        link = self._link_cho(video, ten, nhan) if self.config.dung_link else ""
+        cta, tag = self._cta_bai() if link else (None, False)
+        if link and self.config.link_caption:
+            from core import link_bai
+            loi_tua = link_bai.gan_caption(loi_tua, link, cta)
 
         ung_vien = self._acc_thu_tu()
         if self.accounts() and not ung_vien:
@@ -2397,6 +2493,10 @@ class AutoUploader:
         if dau_vet not in self._posted:
             self._posted.append(dau_vet)
             self._posted = self._posted[-500:]
+        if link:
+            self._cta_idx += 1           # "theo thu tu": bai sau sang cau ke (bai hong thi giu cau)
+        if link and self.config.link_comment:
+            self._xep_comment(ten, link, loi_tua, acc_dang, nhan, cta, tag)
         bang = f" bằng acc {acc_dang}" if acc_dang else ""
         # Bai tu THU MUC BAI CHO DANG: dang xong LUON xoa dong hang doi + xoa file
         # (theo yeu cau), du "dang xong xoa" co tat hay khong.
@@ -2765,6 +2865,16 @@ class AutoUpManager:
         #: Danh sach nhom theo tung tab: {"<kind>|<tab_id>": ["Nhom A", ...]}. Luu rieng
         #: chu khong suy tu job: tao nhom RONG xong tat tool thi nhom van con.
         self.nhom_ds: dict = {}
+        #: Cau CTA + tag @followers theo NHOM trang: {"<kind>|<tab_id>|<nhom>": lam_sach_cta(...)}.
+        #: Nhom "" = cac trang chua phan nhom (cung co CTA rieng).
+        self.cta_nhom: dict = {}
+        #: Hang cho comment link duoi bai -- CHI Facebook (X/YouTube khong co). App goi
+        #: bat_comment(lay_acc) de bo comment chay nen cung vong doi voi manager.
+        self.cho_comment = None
+        if self.platform == "fb":
+            from core import cho_comment as _cc
+            self.cho_comment = _cc.HangCho(os.path.join(data_dir, "cho_comment.json"))
+        self.bo_comment = None
         self.load()
 
     # ---- danh sach cong viec ----------------------------------------
@@ -2798,6 +2908,8 @@ class AutoUpManager:
                 loai, _, tab = str(k).partition("|")
                 ds = self.nhom_ds.setdefault(f"{loai_trang(loai)}|{tab}", [])
                 ds += [x for x in map(str, v or []) if x.strip() and x not in ds]
+            self.cta_nhom = {str(k): lam_sach_cta(v) for k, v in (muc.get("cta_nhom") or {}).items()
+                             if isinstance(v, dict)}
             muc = muc.get("jobs") or []
         if muc is None:
             # Chua co file danh sach: ban cu chi co mot cong viec trong autoup.json.
@@ -2826,6 +2938,7 @@ class AutoUpManager:
             "canary_day": self.canary_day,
             "tabs": [dict(t) for t in self.tabs],
             "nhom": {k: list(v) for k, v in self.nhom_ds.items() if v},
+            "cta_nhom": {k: dict(v) for k, v in self.cta_nhom.items()},
             "jobs": [{"id": j.job_id, "name": j.name} for j in self.jobs],
         }
         tmp = self.index_path + ".tmp"
@@ -2843,6 +2956,8 @@ class AutoUpManager:
             # luc + rao lich) -> job khong tu mo luong tick rieng khi nguoi dung bat lai.
             job.co_vong_lap_ngoai = True
             job.ghi_trang_thai = self.ghi_trang_thai
+            job.cho_comment = self.cho_comment
+            job.lay_cta = (lambda j=job: self.cta_cua(j))
         if self.make_uploader is None:
             return
         for job in self.jobs:
@@ -3076,6 +3191,9 @@ class AutoUpManager:
         khoa = khoa_nhom(kind, tab_id)
         ds = [moi if x == cu else x for x in self.cac_nhom(kind, tab_id)]
         self.nhom_ds[khoa] = list(dict.fromkeys(ds))
+        cta = self.cta_nhom.pop(f"{khoa}|{cu}", None)
+        if cta is not None:
+            self.cta_nhom.setdefault(f"{khoa}|{moi}", cta)   # gop vao nhom da co: giu CTA cua no
         for job in self.by_kind(kind, tab_id):
             if str(getattr(job.config, "nhom", "") or "") == cu:
                 job.config.nhom = moi
@@ -3087,6 +3205,8 @@ class AutoUpManager:
         """Bo mot nhom; cac trang trong nhom do ve "chua phan nhom" (KHONG xoa trang)."""
         khoa = khoa_nhom(kind, tab_id)
         self.nhom_ds[khoa] = [x for x in self.cac_nhom(kind, tab_id) if x != ten]
+        if ten:
+            self.cta_nhom.pop(f"{khoa}|{ten}", None)
         so = 0
         for job in self.by_kind(kind, tab_id):
             if str(getattr(job.config, "nhom", "") or "") == ten:
@@ -3095,6 +3215,19 @@ class AutoUpManager:
                 so += 1
         self.save_index()
         return so
+
+    def khoa_cta(self, job) -> str:
+        return f"{khoa_nhom(job.config.target_kind, self.tab_cua(job))}|" \
+               f"{str(getattr(job.config, 'nhom', '') or '').strip()}"
+
+    def cta_cua(self, job) -> dict:
+        """Cau CTA + tag cua NHOM chua trang (ban sao). Nhom chua dat -> CTA_MAC_DINH."""
+        return dict(self.cta_nhom.get(self.khoa_cta(job)) or CTA_MAC_DINH)
+
+    def dat_cta(self, job, cai) -> None:
+        """Luu CTA cho CA NHOM chua trang: moi trang trong nhom dung chung."""
+        self.cta_nhom[self.khoa_cta(job)] = lam_sach_cta(cai)
+        self.save_index()
 
     def dat_nhom(self, job_id: str, ten: str) -> bool:
         """Dua mot trang vao nhom (ten rong = bo khoi nhom). Nhom chua co thi tu tao."""
@@ -3168,9 +3301,35 @@ class AutoUpManager:
                 pass
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
+        if self.bo_comment is not None:
+            self.bo_comment.start()
+
+    def bat_comment(self, lay_acc: Callable, manager, truoc_khi_mo: Optional[Callable] = None) -> None:
+        """Cai bo comment link bang TRINH DUYET cua acc (qua proxy acc, dung ten Page).
+
+        ``lay_acc(acc_id)`` -> Account hoac None. Dung CHUNG khoa acc voi luot dang: khong bao gio
+        mo 2 trinh duyet cua mot acc cung luc."""
+        from core import cho_comment as _cc
+        if self.cho_comment is None or self.bo_comment is not None:
+            return
+        mang = _cc.MangTrinhDuyet(manager, lay_acc, khoa_acc=self._acc_lock,
+                                  truoc_khi_mo=truoc_khi_mo)
+        self.bo_comment = _cc.BoComment(self.cho_comment, mang, bao=self._bao_comment, log=self._log)
+
+    def _bao_comment(self, job_id, chu: str, ok: bool) -> None:
+        job = self.get(str(job_id or ""))
+        if job is None:
+            self._log(chu)
+            return
+        # KHONG job.save() o day: save() khong co khoa, luong dang bai cua job co the dang ghi
+        # cung file. Dong nhat ky hien ngay tren giao dien va duoc luu o lan job luu ke tiep;
+        # trang thai comment da nam trong cho_comment.json.
+        job.note(chu, ok=ok)
 
     def stop(self) -> None:
         self._stop.set()
+        if self.bo_comment is not None:
+            self.bo_comment.stop()
         # Bao cho tung cong viec biet: cai nao dang nghi giua hai lan thu lai thi
         # thoat ngay, khong ngoi cho het gio.
         for job in self.jobs:
