@@ -491,6 +491,19 @@ if (typeof sendAsyncMessage === "function") {
     return t.indexOf("professional dashboard") !== -1 || t.indexOf("bảng điều khiển chuyên nghiệp") !== -1
         || t.indexOf("bang dieu khien chuyen nghiep") !== -1;
   }
+  /** Chan doan khi khong thay muc bat: cac muc menu dang mo + cac doan chu co "chuyen nghiep". */
+  function chanDoanPro(doc) {
+    var muc = [], doan = [];
+    try {
+      var ds = doc.querySelectorAll('[role="menuitem"]');
+      for (var i = 0; i < ds.length && muc.length < 15; i++) { muc.push(JSON.stringify(textOf(ds[i]).slice(0, 40))); }
+      var t = (doc.body.innerText || ""), lt = low(t), re = /professional|chuyên nghiệp/g, m;
+      while ((m = re.exec(lt)) && doan.length < 8) {
+        doan.push(JSON.stringify(t.slice(Math.max(0, m.index - 40), m.index + 40).replace(/\s+/g, " ")));
+      }
+    } catch (e) { return "lỗi chẩn đoán: " + e; }
+    return "menu: " + (muc.join(", ") || "(trống)") + " | chữ có 'chuyên nghiệp': " + (doan.join(", ") || "(không có)");
+  }
   function dotsLabelsDump(doc) {
     var xs = smallMenuButtons(doc).map(function (b) {
       return JSON.stringify((b.getAttribute("aria-label") || textOf(b) || "?").slice(0, 30));
@@ -562,7 +575,8 @@ if (typeof sendAsyncMessage === "function") {
     return null;
   }
 
-  var PRO_KEYS = ["chuyên nghiệp", "chuyen nghiep", "professional"];
+  // "pro mode": menu "..." cua acc da bat ghi "Turn off pro mode" (do that 15/12, 2 giao dien).
+  var PRO_KEYS = ["chuyên nghiệp", "chuyen nghiep", "professional", "pro mode"];
   var CONFIRM_KEYS = ["bật", "bat", "turn on", "enable", "chuyển", "chuyen",
                       "switch", "tiếp", "tiep", "continue", "next", "xác nhận",
                       "xac nhan", "confirm", "get started", "bắt đầu", "done", "got it"];
@@ -660,7 +674,7 @@ if (typeof sendAsyncMessage === "function") {
             { bubbles: true, key: "Escape" })); } catch (e) {}
           win.setTimeout(attempt, 1200);
         } else if (vi_sao === "no-pro-item") {
-          report("no-pro-item", "không thấy mục 'Bật chế độ chuyên nghiệp' trong menu");
+          report("no-pro-item", "không thấy mục 'Bật chế độ chuyên nghiệp' trong menu | " + chanDoanPro(doc));
         } else {
           report("no-confirm", "không thấy hộp thoại xác nhận sau khi bấm mục");
         }

@@ -398,6 +398,9 @@ class AutoUpConfig:
     #: CUA 1 - do tre cho phep (phut). CUA 2 - khoang an toan (phut).
     tre_phut: int = 5
     an_toan_phut: int = 30
+    #: Trang CA NHAN hen gio tren Facebook (nguoi dung chot 15/12): dung CHUNG bo may dat lich o tren
+    #: (khung gio, mui gio, so ngay) nhung dang thang len trang ca nhan. Chi acc da danh dau Chuyen nghiep.
+    canhan_hen_gio: bool = False
     #: Gio SOM NHAT trang nay duoc chay trong ngay ("HH:MM", gio MAY). Rong = khong chan.
     #: Hai trang trung gio bat dau -> con bi rao "cach nhau N phut giua cac trang".
     gio_bat_dau: str = ""
@@ -443,13 +446,15 @@ class AutoUpConfig:
 
     @property
     def dung_link(self) -> bool:
-        """Trang fanpage co bat gan link (caption hoac comment). Nhom / trang ca nhan: khong."""
-        return self.target_kind in ("page", "lich") and (self.link_caption or self.link_comment)
+        """Trang fanpage / trang ca nhan co bat gan link (caption hoac comment). Nhom: khong."""
+        return (self.target_kind in ("page", "lich", "canhan")
+                and (self.link_caption or self.link_comment))
 
     @property
     def is_lich(self) -> bool:
-        """Trang chay theo LICH DAT TRUOC (gio chay tool + gio dang + mui gio page)."""
-        return self.target_kind == "lich"
+        """Trang chay theo LICH DAT TRUOC (gio chay tool + gio dang + mui gio page): trang dat lich
+        fanpage, hoac trang ca nhan bat hen gio tren Facebook."""
+        return self.target_kind == "lich" or (self.target_kind == "canhan" and self.canhan_hen_gio)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -1861,6 +1866,57 @@ class AutoUploader:
         return [a for a in self.accounts()
                 if (self.acc_states.get(a) or {}).get("tt", ACC_TT_OK) == ACC_TT_OK]
 
+    def thieu_de_chay(self, acc_store) -> list:
+        """Nhung thu con thieu de BAT tu dong dang (rong = du). Dung chung cho cong tac mot trang va
+        bat hang loat. ``acc_store.get(id)`` -> acc hoac None."""
+        from core.store import da_bat_pro
+        cfg = self.config
+        thieu = []
+        if not cfg.folder or not os.path.isdir(cfg.folder):
+            thieu.append("thư mục video (chưa chọn hoặc không tồn tại)")
+        if cfg.is_lich:
+            if not (cfg.khung_lich or []):
+                thieu.append("khung giờ đặt lịch (chưa thêm khung nào)")
+            if not cfg.mui_gio:
+                thieu.append("múi giờ quốc gia đăng bài" if cfg.is_canhan else "múi giờ page")
+        elif cfg.schedule_mode == "list" and not cfg.times:
+            thieu.append("giờ đăng (chưa đặt mốc nào)")
+        elif cfg.schedule_mode == "delay" and int(cfg.delay_minutes or 0) < 1:
+            thieu.append("số phút giãn cách")
+        ids = self.accounts()
+        mat = [a for a in ids if acc_store.get(a) is None]
+        if cfg.is_group:
+            if not cfg.group_id:
+                thieu.append("link nhóm")
+            if not ids:
+                thieu.append("acc đăng")
+            elif mat:
+                thieu.append("acc không còn trong bảng: " + ", ".join(mat))
+            return thieu
+        if self.platform in ("x", "yt") or cfg.is_canhan:
+            # Dang len chinh acc (X / YouTube / trang ca nhan): khong co ID fanpage, bat buoc co acc.
+            nen = {"x": "X", "yt": "YouTube"}.get(self.platform, "Facebook")
+            if not ids:
+                thieu.append(f"acc {nen} đăng bài (chọn từ tab Quản lý acc → {nen})")
+            elif mat:
+                thieu.append(f"acc không còn trong bảng {nen}: " + ", ".join(mat))
+            if cfg.is_canhan and cfg.is_lich:
+                chua = [a for a in ids if a not in mat and not da_bat_pro(acc_store.get(a))]
+                if chua:
+                    thieu.append("acc chưa đánh dấu Chuyên nghiệp: Bật (bảng acc → Sửa → "
+                                 "Chuyên nghiệp (cột)): " + ", ".join(chua))
+            return thieu
+        if not cfg.page_id:
+            thieu.append("ID fanpage")
+        if cfg.method != "api":
+            if not ids:
+                thieu.append("acc đăng (cần phiên đăng nhập để vào Facebook)")
+            elif mat:
+                thieu.append("acc không còn trong bảng: " + ", ".join(mat))
+        elif not cfg.token:
+            thieu.append("token của fanpage (cách đăng Graph API cần token)")
+        return thieu
+
     @property
     def acc_fail_limit(self) -> int:
         """So lan loi thi bo acc: X = 3 (nguoi dung chot 29/09), Facebook = 2 (ADR-014)."""
@@ -2331,7 +2387,8 @@ class AutoUploader:
 
     def _xep_comment(self, ten: str, link: str, caption: str, acc: str, nhan: str,
                      cta: Optional[str] = None, tag: bool = False) -> None:
-        """Bai da len (hoac da hen): xep hang cho comment link, dung ten Page (core/cho_comment)."""
+        """Bai da len (hoac da hen): xep hang cho comment link (core/cho_comment). Fanpage: dung ten
+        Page; trang ca nhan: dung ten chinh acc (khong can id trang)."""
         from core import cho_comment as cc
         from core import link_bai
         if self.cho_comment is None:
@@ -2341,20 +2398,22 @@ class AutoUploader:
             self.note(f"{nhan}⚠️ {ten}: không comment được link — không rõ acc nào đăng bài này.",
                       ok=False)
             return
-        pages = [p for p in dict.fromkeys([(self.config.asset_id or "").strip(),
-                                           (self.config.page_id or "").strip()]) if p]
+        ca_nhan = self.config.is_canhan
+        pages = [] if ca_nhan else [p for p in dict.fromkeys([(self.config.asset_id or "").strip(),
+                                                              (self.config.page_id or "").strip()]) if p]
         bay_gio = time.time()
         den = (self._hen_utc or bay_gio) + cc.TRE_DAU
         try:
             self.cho_comment.them(job_id=self.job_id, ten=ten, acc=acc, pages=pages, link=link,
                                   chu=link_bai.chu_comment(link, cta), tag=bool(tag),
                                   dau_hieu=cc.dau_hieu(caption, link), co_link=bool(link in caption),
-                                  dang_luc=bay_gio, den_han=den)
+                                  dang_luc=bay_gio, den_han=den, canhan=ca_nhan)
         except OSError as exc:
             self.note(f"{nhan}⚠️ {ten}: không ghi được hàng chờ comment link ({exc}).", ok=False)
             return
         self.note(f"{nhan}💬 Sẽ comment link dưới bài {ten} lúc "
-                  f"{datetime.fromtimestamp(den).strftime('%H:%M %d/%m')} giờ máy (đứng tên Page).")
+                  f"{datetime.fromtimestamp(den).strftime('%H:%M %d/%m')} giờ máy "
+                  f"(đứng tên {'acc' if ca_nhan else 'Page'}).")
 
     def upload_now(self, video: str, moc: str = "") -> Optional[str]:
         """Dang mot video ngay. Dung chung cho canh gio va nut "Chay thu".
@@ -2787,7 +2846,7 @@ KHAM_ID = "__kham__"
 TAB_MAC_DINH = ""
 #: Ten tab mac dinh theo loai trang.
 TEN_TAB_MAC_DINH = {"page": "Công khai", "lich": "Đặt lịch", "group": "Nhóm",
-                    "canhan": "Trực tiếp cá nhân"}
+                    "canhan": "Trang cá nhân"}
 
 
 def mac_dinh_lich(c: "AutoUpConfig") -> None:

@@ -258,3 +258,23 @@ def test_mang_loi_giao_dien_thi_thu_lai(mtd):
 def test_mang_da_co_san(mtd):
     mtd.kq = "da_co"
     assert mtd.mang.comment(mtd.muc) == "da_co"
+
+
+# ------------------------------------------------------------------ trang cá nhân (người dùng chốt 15/12)
+def test_comment_trang_ca_nhan_dung_ten_acc_khong_quyen_page(cm):
+    assert cm.chay("comment-done", "comment đã hiện dưới bài", canhan=True) == "xong"
+    assert cm.tim_id == [] and cm.quyen == []                  # không tìm id trang, không i_user
+    assert ("launch", fbbusiness.CANHAN_URL) in cm.ql.viec
+    # trả quyền cá nhân TRƯỚC khi mở (acc có thể đang kẹt quyền Page) và sau khi xong
+    assert cm.bo_quyen == 2 and cm.lenh["action"] == "comment"
+
+
+def test_mang_muc_ca_nhan_khong_tim_id_trang(mtd):
+    mtd.muc.update(canhan=True, pages=[])
+    assert mtd.mang.comment(mtd.muc) == "xong"
+    assert mtd.tim == [] and mtd.goi[0]["canhan"] is True and mtd.goi[0]["pid"] == ""
+
+
+def test_mang_muc_fanpage_van_dung_ten_page(mtd):
+    mtd.mang.comment(mtd.muc)
+    assert mtd.goi[0]["canhan"] is False

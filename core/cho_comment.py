@@ -177,7 +177,9 @@ class MangTrinhDuyet:
             if self._manager.is_running(acc):
                 # Người dùng đang dùng trình duyệt của acc: không tắt ngang của họ.
                 raise LoiComment(f"trình duyệt của acc {acc_id} đang mở")
-            pid = self._id_trang(acc, m.get("pages") or [])
+            ca_nhan = bool(m.get("canhan"))
+            # Trang ca nhan: comment dung ten chinh acc -> khong can id trang (bot mot request).
+            pid = "" if ca_nhan else self._id_trang(acc, m.get("pages") or [])
             if self._truoc_khi_mo is not None:
                 try:
                     self._truoc_khi_mo(acc)
@@ -187,9 +189,11 @@ class MangTrinhDuyet:
                 return fbbusiness.comment_bai(self._manager, acc, "", link=m.get("link") or "",
                                               dau=m.get("dau_hieu") or "", chu=m.get("chu") or "",
                                               co_link=bool(m.get("co_link", True)), pid=pid,
-                                              tag=bool(m.get("tag")), log=self._log)
+                                              tag=bool(m.get("tag")), canhan=ca_nhan,
+                                              log=self._log)
             except fbbusiness.ChuaThayBai as exc:
-                raise LoiComment(f"chưa thấy bài trên page ({exc})") from exc
+                noi = "trang cá nhân" if ca_nhan else "page"
+                raise LoiComment(f"chưa thấy bài trên {noi} ({exc})") from exc
             except fbbusiness.BusinessError as exc:
                 if any(v in str(exc) for v in fbbusiness.ACC_STATES.values()):
                     raise LoiHan(str(exc)) from exc
@@ -286,7 +290,8 @@ class BoComment:
         self.hang.sua(m["ma"], trang_thai=XONG, xong_luc=now, loi="")
         tag = ", có tag @followers" if kq == "xong_tag" else ""
         chu = (f"💬 Link đã có sẵn dưới bài {m.get('ten')} — không comment lại." if kq == "da_co"
-               else f"💬 Đã comment link dưới bài {m.get('ten')} (đứng tên Page{tag}).")
+               else f"💬 Đã comment link dưới bài {m.get('ten')} "
+                    f"(đứng tên {'acc' if m.get('canhan') else 'Page'}{tag}).")
         self._bao(m.get("job_id"), chu, True)
 
     def _bo(self, m: dict, now: float, loi: str, lan: Optional[int] = None) -> None:

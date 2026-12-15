@@ -395,8 +395,9 @@ class XAccTab(ctk.CTkFrame):
                 w.configure(state="disabled")       # dinh danh khong sua o day
             elif khoa == "gmail_2fa":
                 self._detail_2fa = ctk.CTkLabel(body, text="", anchor="w", text_color="gray60",
-                                                font=ctk.CTkFont(size=11))
+                                                font=ctk.CTkFont(size=11), cursor="hand2")
                 self._detail_2fa.pack(fill="x")
+                self._detail_2fa.bind("<Button-1>", lambda _e: self._copy_ma_2fa())
                 w.bind("<KeyRelease>", lambda _e: self._tick_detail_2fa())
 
         ctk.CTkLabel(body, text="Trạng thái", anchor="w", text_color="gray60",
@@ -520,12 +521,27 @@ class XAccTab(ctk.CTkFrame):
         if secret:
             try:
                 self._detail_2fa.configure(
-                    text=f"Mã hiện tại: {totp.generate(secret)}  ({totp.seconds_remaining()}s)")
+                    text=f"Mã hiện tại: {totp.generate(secret)}  ({totp.seconds_remaining()}s)"
+                         "  · bấm để copy")
             except Exception:      # noqa: BLE001 - secret dang go do
                 self._detail_2fa.configure(text="secret không hợp lệ")
         else:
             self._detail_2fa.configure(text="")
         self.after(1000, self._tick_detail_2fa)
+
+    def _copy_ma_2fa(self) -> None:
+        """Copy 6 chu so ma 2FA (tinh lai ngay luc bam, khong lay chu dang hien da cu)."""
+        o = (self._detail_fields or {}).get("gmail_2fa")
+        secret = o.get().strip() if o is not None else ""
+        try:
+            ma = totp.generate(secret) if secret else ""
+        except Exception:  # noqa: BLE001 - secret dang go do
+            ma = ""
+        if not ma:
+            self.app.set_status("Chưa có secret 2FA hợp lệ.")
+            return
+        self._chep(ma)
+        self.app.set_status(f"Đã copy mã 2FA (còn {totp.seconds_remaining()}s).")
 
     def save_detail(self) -> None:
         """Ghi lai thay doi tu bang ben phai vao acc X."""

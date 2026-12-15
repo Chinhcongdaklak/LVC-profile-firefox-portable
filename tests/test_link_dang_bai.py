@@ -351,3 +351,29 @@ def test_manager_x_khong_co_bo_comment(tmp_path):
     m = autoup.AutoUpManager(str(tmp_path), platform="x")
     m.bat_comment(lambda _id: None, object())
     assert m.bo_comment is None
+
+# ------------------------------------------------------------------ trang cá nhân (người dùng chốt 15/12)
+def test_trang_ca_nhan_gan_link_va_xep_comment_dung_ten_acc(job):
+    job.config.target_kind, job.config.page_id, job.config.asset_id = "canhan", "", ""
+    assert job.upload_now(job.video)
+    assert job.da_gui[0].startswith(f"👉 {L1}\n\n")
+    [m] = _hang(job)
+    assert m["canhan"] is True and m["pages"] == [] and m["chu"] == f"👉 {L1}"
+    assert "đứng tên acc" in job.nhat_ky()
+
+
+def test_trang_ca_nhan_hen_gio_comment_sau_gio_hen(job):
+    job.config.target_kind, job.config.page_id, job.config.asset_id = "canhan", "", ""
+    job.config.canhan_hen_gio = True
+    hen_utc = time.time() + 5 * 3600
+    job.hen = {"hom_nay": "10/01/2026", "ngay": "10/01/2026", "gio": "20:00", "ben_do": "10/01 20:00",
+               "gio_may": "10/01 20:00", "mui_gio_trinh_duyet": "", "mui_gio": "", "utc": hen_utc}
+    job.upload_now(job.video)
+    [m] = _hang(job)
+    assert m["canhan"] is True and m["den_han"] == hen_utc + cho_comment.TRE_DAU
+
+
+def test_fanpage_khong_danh_dau_ca_nhan(job):
+    job.upload_now(job.video)
+    [m] = _hang(job)
+    assert m["canhan"] is False and "đứng tên Page" in job.nhat_ky()

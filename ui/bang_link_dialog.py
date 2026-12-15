@@ -39,7 +39,8 @@ class BangLinkDialog(BaseDialog):
         self.comment_var = tk.BooleanVar(value=bool(cfg.link_comment))
         ctk.CTkCheckBox(tren, text="Gắn link lên dòng đầu caption",
                         variable=self.caption_var).grid(row=0, column=0, sticky="w", padx=8, pady=6)
-        ctk.CTkCheckBox(tren, text="Comment link dưới bài (đứng tên Page)",
+        ten = "acc" if getattr(cfg, "is_canhan", False) else "Page"
+        ctk.CTkCheckBox(tren, text=f"Comment link dưới bài (đứng tên {ten})",
                         variable=self.comment_var).grid(row=0, column=1, sticky="w", padx=8, pady=6)
 
         # --- Câu CTA của NHÓM (người dùng chốt 13/12): mỗi bài một câu, dùng cho caption + comment ---
@@ -62,7 +63,7 @@ class BangLinkDialog(BaseDialog):
         self.tag_var = tk.BooleanVar(value=bool(cta.get("tag")))
         ctk.CTkCheckBox(phai, text="Tag @followers trước câu CTA trong comment",
                         variable=self.tag_var).pack(anchor="w", pady=(8, 0))
-        ctk.CTkLabel(phai, text="Facebook giới hạn (khoảng 1 lần/ngày/Page) thì tự bỏ tag.",
+        ctk.CTkLabel(phai, text="Facebook không cho tag (không hiện gợi ý) thì tự bỏ tag.",
                      text_color="gray60").pack(anchor="w")
 
         # --- Ô dán (trái) + xem trước (phải) ---

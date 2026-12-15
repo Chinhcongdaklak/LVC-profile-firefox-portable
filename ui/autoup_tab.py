@@ -43,9 +43,12 @@ NHAN_GROUP = "Nhóm"
 #: Hai kieu dat lich.
 #: Nhan loai tab con trong khung "Auto dang fanpage" (dung cho hop thoai Them tab).
 NHAN_TAB_LOAI = {"page": "Công khai", "lich": "Đặt lịch", "group": "Nhóm",
-                 "canhan": "Trực tiếp cá nhân"}
+                 "canhan": "Trang cá nhân"}
 NHAN_LIST = "Theo danh sách giờ"
 NHAN_DELAY = "Cách nhau N phút"
+#: Kieu thu ba, CHI trang ca nhan: hen gio tren Facebook (acc chuyen nghiep) -- bang khung gio
+#: giong tab Dat lich fanpage (nguoi dung chot 15/12: khong them tab, chi them mot lua chon).
+NHAN_HEN_FB = "🕒 Hẹn giờ trên Facebook"
 
 #: Hai cach dua video len, hien trong o "Cach dang".
 NHAN_BROWSER = "Mở business.facebook.com"
@@ -99,13 +102,24 @@ def _gio_ngan(luc: str) -> str:
     return t.strftime("%H:%M") if t.date() == _dt.now().date() else t.strftime("%d/%m %H:%M")
 
 
+def goi_modun_job(app, job, hanh_dong: str, **them):
+    """Tool goi DUNG mo-dun dang bai theo loai job (ADR-028): page -> dang_fanpage_tu_dong,
+    group -> dang_nhom_tu_dong. Tra KetQua. Dung chung cho cong tac mot trang va bat/tat hang loat."""
+    _modun_tat_ca.nap()
+    ma = "dang_nhom_tu_dong" if job.config.is_group else "dang_fanpage_tu_dong"
+    nc = modun_module.ngu_canh_tu(app, log=lambda m: app._post(lambda t=m: app.set_status(t)))
+    return modun_module.chay(ma, nc, [], job=job, hanh_dong=hanh_dong, **them)
+
+
 class JobPanel(ctk.CTkFrame):
     """Noi dung mot tab con: mot fanpage, mot thu muc, mot lich rieng."""
 
-    def __init__(self, parent, app, job, manager=None, acc_store=None, profiles=None):
+    def __init__(self, parent, app, job, manager=None, acc_store=None, profiles=None, ve_lai=None):
         super().__init__(parent, fg_color="transparent")
         self.app = app
         self.auto = job
+        #: Goi khi phai DUNG LAI ca bang (doi kieu dat lich cua trang ca nhan). None = khong lam gi.
+        self.ve_lai = ve_lai
         # Manager cua tab (Facebook: app.autoup · X: app.autoup_x). Mac dinh app.autoup
         # de code cu goi JobPanel(parent, app, job) van chay.
         self.manager = manager or app.autoup
@@ -263,11 +277,15 @@ class JobPanel(ctk.CTkFrame):
         khung3.pack(fill="x", padx=PAD, pady=6)
         ctk.CTkLabel(khung3, text="Đặt lịch", font=dam, width=110, anchor="w").pack(
             side="left", padx=(10, 6), pady=10)
+        ca_nhan = self.auto.config.is_canhan
         self.mode_menu = ctk.CTkOptionMenu(
-            khung3, width=175, values=[NHAN_LIST, NHAN_DELAY], command=self._pick_mode)
+            khung3, width=220 if ca_nhan else 175, command=self._pick_mode,
+            values=[NHAN_LIST, NHAN_DELAY] + ([NHAN_HEN_FB] if ca_nhan else []))
         if not self.auto.config.is_lich:
             self.mode_menu.pack(side="left", pady=10)
         else:
+            if ca_nhan:          # van hien o chon de doi lai "dang ngay"
+                self.mode_menu.pack(side="left", pady=10, padx=(0, 14))
             self._build_lich_row(khung3, dam)
 
         # Hai o nay thay phien nhau hien, tuy kieu dat lich dang chon.
@@ -336,9 +354,10 @@ class JobPanel(ctk.CTkFrame):
         self.btn_tuong_tac = ctk.CTkButton(khung4, text="🤝 Tương tác: Tắt", width=170,
                                            fg_color="#6a4fa5", command=self._chon_mau_tuong_tac)
         self.btn_tuong_tac.pack(side="left", padx=4, pady=10)
-        # Link bai web (fanpage Cong khai / Dat lich): gan len dong dau caption + comment duoi bai.
+        # Link bai web (fanpage Cong khai / Dat lich + trang ca nhan): gan len dong dau caption + comment
+        # duoi bai (trang ca nhan: comment dung ten acc).
         self.btn_link = None
-        if self.fanpage_nhan_ai:
+        if self.fanpage_nhan_ai or (self.platform == "fb" and self.auto.config.is_canhan):
             self.btn_link = ctk.CTkButton(khung4, text="🔗 Link: Tắt", width=140,
                                           fg_color="#1f6aa5", command=self._mo_bang_link)
             self.btn_link.pack(side="left", padx=4, pady=10)
@@ -1415,7 +1434,7 @@ class JobPanel(ctk.CTkFrame):
         self.enabled_var.set(bool(cfg.enabled))
         self.method_menu.set(NHAN_API if cfg.method == "api" else NHAN_BROWSER)
         self._show_method()
-        self.mode_menu.set(NHAN_DELAY if cfg.schedule_mode == "delay" else NHAN_LIST)
+        self.mode_menu.set(self._nhan_kieu_dat_lich())
         self.delay_entry.delete(0, "end")
         self.delay_entry.insert(0, str(cfg.delay_minutes or 60))
         self.lech_var.set(bool(getattr(cfg, "gio_lech_bat", False)))
@@ -1912,9 +1931,59 @@ class JobPanel(ctk.CTkFrame):
             self.times_row.pack(side="left", fill="x", expand=True,
                                 padx=(12, 10), pady=10)
 
-    def _pick_mode(self, _label: str) -> None:
+    def _nhan_kieu_dat_lich(self) -> str:
+        cfg = self.auto.config
+        if cfg.is_canhan and cfg.is_lich:
+            return NHAN_HEN_FB
+        return NHAN_DELAY if cfg.schedule_mode == "delay" else NHAN_LIST
+
+    def _pick_mode(self, label: str) -> None:
+        cfg = self.auto.config
+        if cfg.is_canhan and (label == NHAN_HEN_FB) != cfg.is_lich:
+            self._doi_hen_gio_ca_nhan(label)
+            return
         self._show_mode_row()
         self._save_from_ui(quiet=True)
+
+    def _doi_hen_gio_ca_nhan(self, label: str) -> None:
+        """Trang ca nhan: doi qua lai "dang ngay" <-> "hen gio tren Facebook" (chi acc chuyen nghiep).
+        Doi kieu thi TAT tu dong dang -- nguoi dung xem lai khung gio roi bat lai."""
+        from core.store import da_bat_pro
+        cfg = self.auto.config
+        bat = label == NHAN_HEN_FB
+        if bat:
+            ids = self.auto.accounts()
+            chua = [a for a in ids if not da_bat_pro(self.acc_store.get(a))]
+            if not ids or chua:
+                self.mode_menu.set(self._nhan_kieu_dat_lich())
+                messagebox.showinfo(
+                    "Hẹn giờ trên Facebook",
+                    "Chỉ acc đã bật chế độ chuyên nghiệp mới hẹn giờ được trên trang cá nhân."
+                    + chr(10) * 2
+                    + ("Chưa chọn acc đăng." if not ids
+                       else "Acc chưa đánh dấu Chuyên nghiệp: " + ", ".join(chua))
+                    + chr(10) * 2
+                    + "Đánh dấu ở bảng acc: chọn acc → “Bật chế độ chuyên nghiệp” (acc đã bật sẵn thì "
+                      "tool tự nhận ra), hoặc Sửa → Chuyên nghiệp (cột) → Bật.",
+                    parent=self.app)
+                return
+        if not self._save_from_ui(quiet=True):
+            self.mode_menu.set(self._nhan_kieu_dat_lich())
+            return
+        tat = cfg.enabled
+        if tat:
+            self._goi_modun_job("tat")
+        cfg.enabled = False
+        cfg.canhan_hen_gio = bat
+        if bat and not cfg.khung_lich:
+            autoup_module.mac_dinh_lich(cfg)
+        if not bat:
+            cfg.schedule_mode = "delay" if label == NHAN_DELAY else "list"
+        self.auto.save()
+        self.app.set_status(("Trang cá nhân: hẹn giờ trên Facebook" if bat else "Trang cá nhân: đăng ngay")
+                            + (" — đã tắt tự động đăng, xem lại giờ rồi bật lại." if tat else "."))
+        if self.ve_lai is not None:
+            self.ve_lai()
 
     def _pick_page(self) -> None:
         """Lay danh sach fanpage acc dang chon quan ly, cho nguoi dung bam chon.
@@ -2128,56 +2197,11 @@ class JobPanel(ctk.CTkFrame):
                 self.app.set_status("Đã tắt tự động đăng video.")
 
     def _goi_modun_job(self, hanh_dong: str, **them):
-        """Tool goi DUNG mo-dun dang bai theo loai job (ADR-028): page -> dang_fanpage_tu_dong,
-        group -> dang_nhom_tu_dong. Tra KetQua."""
-        _modun_tat_ca.nap()
-        ma = "dang_nhom_tu_dong" if self.auto.config.is_group else "dang_fanpage_tu_dong"
-        nc = modun_module.ngu_canh_tu(self.app, log=lambda m: self.app._post(lambda t=m: self.app.set_status(t)))
-        return modun_module.chay(ma, nc, [], job=self.auto, hanh_dong=hanh_dong, **them)
+        return goi_modun_job(self.app, self.auto, hanh_dong, **them)
 
     def _missing(self) -> list[str]:
-        """Nhung thu con thieu de chay duoc. Rong nghia la du."""
-        cfg = self.auto.config
-        thieu = []
-        if not cfg.folder or not os.path.isdir(cfg.folder):
-            thieu.append("thư mục video (chưa chọn hoặc không tồn tại)")
-        if cfg.is_lich:
-            if not (cfg.khung_lich or []):
-                thieu.append("khung giờ đặt lịch (chưa thêm khung nào)")
-            if not cfg.mui_gio:
-                thieu.append("múi giờ page")
-        elif cfg.schedule_mode == "list" and not cfg.times:
-            thieu.append("giờ đăng (chưa đặt mốc nào)")
-        elif cfg.schedule_mode == "delay" and int(cfg.delay_minutes or 0) < 1:
-            thieu.append("số phút giãn cách")
-        ids = self.auto.accounts()
-        mat = [a for a in ids if self.acc_store.get(a) is None]
-        if cfg.is_group:
-            if not cfg.group_id:
-                thieu.append("link nhóm")
-            if not ids:
-                thieu.append("acc đăng")
-            elif mat:
-                thieu.append("acc không còn trong bảng: " + ", ".join(mat))
-            return thieu
-        if self.acc_rieng:
-            # X / YouTube: khong co ID fanpage; bat buoc co acc (bai len acc do).
-            if not ids:
-                thieu.append(f"acc {self.nhan_nen} đăng bài "
-                             f"(chọn từ tab Quản lý acc → {self.nhan_nen})")
-            elif mat:
-                thieu.append(f"acc không còn trong bảng {self.nhan_nen}: " + ", ".join(mat))
-            return thieu
-        if not cfg.page_id:
-            thieu.append("ID fanpage")
-        if cfg.method != "api":
-            if not ids:
-                thieu.append("acc đăng (cần phiên đăng nhập để vào Facebook)")
-            elif mat:
-                thieu.append("acc không còn trong bảng: " + ", ".join(mat))
-        elif not cfg.token:
-            thieu.append("token của fanpage (cách đăng Graph API cần token)")
-        return thieu
+        """Nhung thu con thieu de chay duoc. Rong nghia la du (core: AutoUploader.thieu_de_chay)."""
+        return self.auto.thieu_de_chay(self.acc_store)
 
     def _run_once(self) -> None:
         if not self._save_from_ui(quiet=True):
@@ -2878,6 +2902,9 @@ class AutoUpTab(ctk.CTkFrame):
         nhieu = len(ds) > 1
         duoi = f" ({len(ds)} trang)" if nhieu else ""
         menu = tk.Menu(self, tearoff=0)
+        menu.add_command(label="▶ Bật tự động đăng" + duoi, command=lambda: self._bat_tat_nhieu(True))
+        menu.add_command(label="⏸ Tắt tự động đăng" + duoi, command=lambda: self._bat_tat_nhieu(False))
+        menu.add_separator()
         nhoms = self.manager.cac_nhom(self.kind, self.tab_id)
         m_nhom = tk.Menu(menu, tearoff=0)
         m_nhom.add_command(label="➕ Nhóm mới...", command=lambda: self.add_nhom(job_id))
@@ -2916,6 +2943,48 @@ class AutoUpTab(ctk.CTkFrame):
             menu.tk_popup(event.x_root, event.y_root)
         finally:
             menu.grab_release()
+
+    def _bat_tat_nhieu(self, bat: bool) -> None:
+        """Bat / tat tu dong dang CA TAP trang dang chon (nguoi dung chot 15/12). Trang con thieu cai
+        dat thi bo qua va liet ke; giong het cong tac cua tung trang (JobPanel._toggle)."""
+        ds = self._dang_chon()
+        if self.panel is not None and self.current_id in ds:
+            if not self.panel._save_from_ui(quiet=True):     # o dang go do (gio sai...) -> dung
+                return
+        kho = self.acc_store if self.acc_store is not None else getattr(self.app, "store", None)
+        xong, bo = 0, []
+        for ma in ds:
+            job = self.manager.get(ma)
+            if job is None:
+                continue
+            if bat:
+                thieu = job.thieu_de_chay(kho)
+                if thieu:
+                    bo.append(f"• {job.name}: thiếu " + "; ".join(thieu))
+                    continue
+                if job.accounts() and not job.accounts_usable():
+                    job.mo_lai_acc()                         # bat lai = coi nhu da xu ly acc
+            kq = goi_modun_job(self.app, job, "bat" if bat else "tat")
+            if kq and kq.ok:
+                xong += 1
+            elif bat:
+                bo.append(f"• {job.name}: {getattr(kq, 'loi', '') or 'không rõ'}")
+            else:
+                # TAT khong duoc that bai im lang (xem JobPanel._toggle): tat thang tai cho.
+                job.config.enabled = False
+                job.save()
+                job.stop()
+                xong += 1
+        self.refresh_labels()
+        if self.panel is not None and self.current_id in ds:
+            self.panel.enabled_var.set(bool(self.panel.auto.config.enabled))
+        chu = f"Đã {'bật' if bat else 'tắt'} tự động đăng {xong} trang."
+        self.app.set_status(chu)
+        if bo:
+            messagebox.showwarning("Bật tự động đăng",
+                                   chu + chr(10) * 2 + f"Bỏ qua {len(bo)} trang:" + chr(10)
+                                   + chr(10).join(bo[:20]) + (chr(10) + "..." if len(bo) > 20 else ""),
+                                   parent=self.app)
 
     def _menu_nhom(self, event, ten: str) -> None:
         menu = tk.Menu(self, tearoff=0)
@@ -3081,7 +3150,8 @@ class AutoUpTab(ctk.CTkFrame):
     @staticmethod
     def _label(job) -> str:
         dau = "●" if job.config.enabled else "○"
-        return f"{dau}  {job.name}"
+        hen = "  🕒" if job.config.is_canhan and job.config.is_lich else ""
+        return f"{dau}  {job.name}{hen}"
 
     def select(self, job_id: str) -> None:
         """Mo mot trang. Bang dieu khien chi duoc dung luc nay, khong dung san."""
@@ -3094,9 +3164,15 @@ class AutoUpTab(ctk.CTkFrame):
             w.destroy()
         self.current_id = job_id
         self.panel = JobPanel(self.body, self.app, job, manager=self.manager,
-                              acc_store=self.acc_store, profiles=self.profiles)
+                              acc_store=self.acc_store, profiles=self.profiles,
+                              ve_lai=lambda j=job_id: self._mo_lai(j))
         self.panel.pack(fill="both", expand=True)
         self._to_mau()
+
+    def _mo_lai(self, job_id: str) -> None:
+        """Dung lai bang cua trang dang mo (sau khi doi kieu dat lich)."""
+        self.after(0, lambda: (setattr(self, "current_id", ""), self.select(job_id),
+                               self.refresh_labels()))
 
     def current(self):
         return self.manager.get(self.current_id)

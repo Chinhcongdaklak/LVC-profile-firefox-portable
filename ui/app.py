@@ -514,7 +514,7 @@ class App(ctk.CTk):
                     return self._upload_to_group(cfg, path, caption, acc_id)
                 if cfg.is_truc_tiep and not cfg.is_lich:
                     return self._upload_truc_tiep(cfg, path, caption, acc_id)
-                if not cfg.page_id:
+                if not cfg.page_id and not cfg.is_canhan:   # trang ca nhan hen gio: khong co ID
                     raise fbupload.UploadError("Chưa nhập ID fanpage.")
                 if cfg.is_lich:
                     # Trang ĐẶT LỊCH: không đăng ngay — hẹn bài vào giờ của khung.
@@ -1350,8 +1350,9 @@ class App(ctk.CTk):
 
         twofa = row("2FA (secret)", "twofa")
         self._detail_2fa = ctk.CTkLabel(body, text="", anchor="w", text_color="gray60",
-                                        font=ctk.CTkFont(size=11))
+                                        font=ctk.CTkFont(size=11), cursor="hand2")
         self._detail_2fa.pack(fill="x")
+        self._detail_2fa.bind("<Button-1>", lambda _e: self._copy_ma_2fa())
         twofa.bind("<KeyRelease>", lambda _e: self._tick_detail_2fa())
 
         # Cookie de mot dong nhu cac o khac cho gon; noi dung dai thi cuon ngang,
@@ -1607,12 +1608,27 @@ class App(ctk.CTk):
             try:
                 self._detail_2fa.configure(
                     text=f"Mã hiện tại: {totp.generate(secret)}  ({totp.seconds_remaining()}s)"
+                         "  · bấm để copy"
                 )
             except Exception:
                 self._detail_2fa.configure(text="secret không hợp lệ")
         else:
             self._detail_2fa.configure(text="")
         self.after(1000, self._tick_detail_2fa)
+
+    def _copy_ma_2fa(self) -> None:
+        """Copy 6 chu so ma 2FA (tinh lai ngay luc bam, khong lay chu dang hien da cu)."""
+        secret = self._detail_fields["twofa"].get().strip() if self._detail_fields else ""
+        try:
+            ma = totp.generate(secret) if secret else ""
+        except Exception:  # noqa: BLE001 - secret dang go do
+            ma = ""
+        if not ma:
+            self.set_status("Chưa có secret 2FA hợp lệ.")
+            return
+        self.clipboard_clear()
+        self.clipboard_append(ma)
+        self.set_status(f"Đã copy mã 2FA (còn {totp.seconds_remaining()}s).")
 
     def save_detail(self) -> None:
         """Ghi lai thay doi tu bang ben phai."""

@@ -204,3 +204,10 @@ def test_dau_hieu_la_10_chu_dau_neu_caption_khong_co_link():
     assert cc.dau_hieu(cap, LINK) == "mot hai ba bon nam sau bay tam chin muoi"
 
 
+
+
+def test_muc_trang_ca_nhan_bao_dung_ten_acc(bo):
+    bo.hang.sua(_muc(bo)["ma"], canhan=True)
+    bo.chay_mot_vong(T0 + 3600)
+    job, chu, ok = bo.bao_ds[-1]
+    assert ok and "đứng tên acc" in chu and "Page" not in chu

@@ -307,11 +307,13 @@ def upload_group(
     url: str = "",
     nhan_ai: bool = False,
     lich: Optional[dict] = None,
+    lich_thu: bool = False,
 ) -> str:
     """Dang video vao mot nhom Facebook bang acc da chon.
 
-    ``lich`` (chi khi dang thang len fanpage): hen gio nhu ``upload``; hen khong duoc thi
-    "schedule-failed", KHONG dang ngay thay the.
+    ``lich`` (chi khi dang thang len fanpage / trang ca nhan): hen gio nhu ``upload``; hen khong duoc
+    thi "schedule-failed", KHONG dang ngay thay the. ``lich_thu`` (chi de KIEM): dien gio hen, doi
+    Facebook ghi dung gio roi DUNG -- khong bam Schedule, khong dang gi.
 
     ``dich`` = "canhan" / "page": dang THANG len trang ca nhan / trang fanpage (xem
     ``upload_truc_tiep``) -- cung o soan bai, khong qua Business Suite.
@@ -339,7 +341,7 @@ def upload_group(
     clear(profile)
     put_command(profile, action="group", path=os.path.abspath(video_path),
                 caption=caption, kind=kind, dich=dich or None,
-                lich=(dict(lich) if lich else None),
+                lich=(dict(lich) if lich else None), lichThu=bool(lich_thu and lich),
                 nhanAi=bool(nhan_ai), ma=str(int(time.time() * 1000)),
                 mime=fbupload.mime_of(video_path),
                 medias=media_items if len(media_items) > 1 else None,
@@ -365,6 +367,8 @@ def upload_group(
             "video-slow", "click-error", "error", "group-join-pending",
             "audience-failed", "ai-label-failed", "schedule-failed"}
     XONG = {"publish-done", "publish-timeout"} if publish else {"caption-filled"}
+    if lich_thu and lich:
+        XONG = {"schedule-thu-ok"}
     HONG = HONG | {LANG_STATE}
 
     nhan_hoso = {"canhan": "canhan", "page": f"pagett-{group_id}"}.get(dich, f"nhom-{group_id}")
@@ -422,15 +426,18 @@ def upload_group(
             if dich == "page":
                 fblocale.bo_quyen_page(profile)
 
+    if lich_thu and lich:
+        noi("THỬ hẹn giờ xong — không bấm Schedule, không đăng gì")
+        return f"THỬ hẹn giờ: {xong.get('detail') or ''}"
     if not publish:                       # test: chi nap composer, khong bam Dang
         noi("đã nạp bài vào composer nhóm (chưa đăng)")
         return "đã nạp vào composer nhóm, chưa đăng"
-    if dich == "canhan":
-        noi("đã đăng lên trang cá nhân")
-        return "đã đăng lên trang cá nhân"
     if lich:
         noi("Facebook đã nhận lịch")
         return f"đã đặt lịch đăng {lich.get('ngay', '')} {lich.get('gio', '')}".strip()
+    if dich == "canhan":
+        noi("đã đăng lên trang cá nhân")
+        return "đã đăng lên trang cá nhân"
     if dich == "page":
         noi("đã đăng thẳng lên fanpage")
         return "đã đăng thẳng lên fanpage"
@@ -494,11 +501,17 @@ def upload_truc_tiep(manager, account, dich: str, page_id: str, video_path: str,
                      caption: str = "", kind: str = "video", publish: bool = True,
                      log: Optional[Callable[[str], None]] = None, timeout: float = 900.0,
                      medias: Optional[list] = None, nhan_ai: bool = True,
-                     lich: Optional[dict] = None) -> str:
+                     lich: Optional[dict] = None, lich_thu: bool = False) -> str:
     """Dang THANG (khong qua Business Suite) len trang ca nhan (``dich="canhan"``) hoac
     trang fanpage (``dich="page"``, acc chuyen sang quyen page truoc).
 
-    ``lich`` = {"ngay": "dd/mm/yyyy", "gio": "HH:MM", "hom_nay"} -> HEN GIO thay vi dang ngay."""
+    ``lich`` = {"ngay": "dd/mm/yyyy", "gio": "HH:MM", "hom_nay"} -> HEN GIO thay vi dang ngay.
+    Trang ca nhan chi hen gio duoc khi acc DA DANH DAU Chuyen nghiep (nguoi dung chot 15/12): chan
+    TRUOC khi mo trinh duyet. ``lich_thu``: xem ``upload_group``."""
+    from .store import da_bat_pro
+    if dich != "page" and lich and not da_bat_pro(account):
+        raise BusinessError("Hẹn giờ trên trang cá nhân chỉ dùng cho acc đã đánh dấu "
+                            "Chuyên nghiệp: Bật (bảng acc → Sửa → Chuyên nghiệp (cột)).")
     if dich == "page":
         if not str(page_id or "").strip():
             raise BusinessError("Chưa nhập ID fanpage.")
@@ -511,7 +524,8 @@ def upload_truc_tiep(manager, account, dich: str, page_id: str, video_path: str,
         dich, pid, url = "canhan", "", CANHAN_URL
     return upload_group(manager, account, pid, video_path, caption=caption, kind=kind,
                         publish=publish, log=log, timeout=timeout, medias=medias,
-                        random_bg=False, dich=dich, url=url, nhan_ai=nhan_ai, lich=lich)
+                        random_bg=False, dich=dich, url=url, nhan_ai=nhan_ai, lich=lich,
+                        lich_thu=lich_thu)
 
 
 class ChuaThayBai(BusinessError):
@@ -525,8 +539,11 @@ DAU_TAG = "[tag @followers]"
 def comment_bai(manager, account, page_id: str = "", *, link: str, dau: str, chu: str,
                 co_link: bool = True, thu: bool = False, tag: bool = False,
                 log: Optional[Callable[[str], None]] = None,
-                timeout: float = 240.0, pid: str = "") -> str:
+                timeout: float = 240.0, pid: str = "", canhan: bool = False) -> str:
     """Comment ``chu`` dưới bài vừa đăng trên fanpage, ĐỨNG TÊN PAGE, bằng trình duyệt của acc.
+
+    ``canhan`` (người dùng chốt 15/12): bài trên TRANG CÁ NHÂN -> không tìm id trang, không cookie
+    ``i_user``; trả quyền cá nhân rồi mở facebook.com/me, comment đứng tên chính acc.
 
     Không Graph, không lấy token (lấy token từng làm acc bị checkpoint, xem page_thong_ke): mở
     Firefox của acc qua proxy của acc với cookie ``i_user`` = id trang, agent tìm trên trang Page
@@ -546,8 +563,8 @@ def comment_bai(manager, account, page_id: str = "", *, link: str, dau: str, chu
 
     noi = log or (lambda _m: None)
     # Tìm id trang TRƯỚC khi đụng vào trình duyệt: không ra thì thôi, không tắt gì của acc.
-    pid = str(pid or "").strip() or id_trang_moi(account, page_id)
-    if not pid:
+    pid = "" if canhan else (str(pid or "").strip() or id_trang_moi(account, page_id))
+    if not pid and not canhan:
         raise BusinessError(f"Không tìm ra ID trang của fanpage {page_id} — kiểm tra lại "
                             "ID fanpage và phiên đăng nhập của acc.")
     profile = manager.profile_dir(account)
@@ -556,14 +573,19 @@ def comment_bai(manager, account, page_id: str = "", *, link: str, dau: str, chu
     # ma: agent nhớ trong sessionStorage -> trang tự tải lại sau khi gửi thì không gõ lần hai.
     put_command(profile, action="comment", link=link, dau=dau, chu=chu, coLink=bool(co_link),
                 thu=bool(thu), tag=bool(tag), ma=str(int(time.time() * 1000)))
-    dat_quyen_page(profile, pid)
-    noi(f"mở trang fanpage (quyền page {pid}) để comment link...")
-    manager.launch(account, url=f"https://www.facebook.com/profile.php?id={pid}")
+    if canhan:
+        fblocale.bo_quyen_page(profile)      # acc có thể đang kẹt quyền Page -> comment nhầm tên
+        noi("mở trang cá nhân để comment link (đứng tên acc)...")
+        manager.launch(account, url=CANHAN_URL)
+    else:
+        dat_quyen_page(profile, pid)
+        noi(f"mở trang fanpage (quyền page {pid}) để comment link...")
+        manager.launch(account, url=f"https://www.facebook.com/profile.php?id={pid}")
 
     XONG = {"comment-done", "comment-exists", "comment-thu"}
     KHONG_THAY = "comment-no-post"
     HONG = {"comment-no-box", "comment-type-failed", "comment-failed", "error", LANG_STATE}
-    nhan_hoso = f"comment-{pid}"
+    nhan_hoso = "comment-canhan" if canhan else f"comment-{pid}"
     try:
         xong = wait_state(profile, XONG | HONG | {KHONG_THAY} | set(ACC_STATES), timeout=timeout,
                           app_dir=app_dir_cua(manager, account))

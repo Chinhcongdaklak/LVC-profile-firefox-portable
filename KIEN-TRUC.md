@@ -596,3 +596,28 @@ nhắn tin AI) · `khac` (đổi tên file, extension, cache).
 - Thu that 12/12 chieu, duong cua job (dang THANG + nhan AI): Beltway Brief dang ngay -> comment dung bai moi du bai cu
   cung link da co comment, do lai bao "da_co"; Unit Global Report (giao dien "Reel settings") hen gio voi link o dong
   dau. Hen gio duoi ~20 phut thi o gio Reel khong nhan -- tool da chan duoi 30 phut (lich_dang.AN_TOAN_MAC_DINH).
+
+# Bo sung 2026-12-15 — Trang ca nhan: hen gio tren Facebook (acc chuyen nghiep), nhan AI, comment link (ADR-031)
+- Khong them tab: tab "Truc tiep ca nhan" doi ten "Trang ca nhan". O "Dat lich" cua job ca nhan co lua chon thu ba
+  "🕒 Hen gio tren Facebook" (`AutoUpConfig.canhan_hen_gio`). `is_lich` = target "lich" HOAC (canhan + canhan_hen_gio)
+  -> dung chung TOAN BO bo may Dat lich fanpage (khung_lich, mui_gio, so ngay dat truoc, rao giua cac trang,
+  lich_gio_hen). Van la `is_canhan` -> dang `dich="canhan"`, cong tac nhan AI rieng.
+- Chi acc da danh dau "Chuyen nghiep: Bat" (`store.da_bat_pro`) moi chon duoc; giao dien tu tra o ve nhu cu.
+  Chot chan cuoi: `upload_truc_tiep` gap canhan + lich ma acc chua danh dau -> BusinessError TRUOC khi mo trinh duyet
+  (acc bi bo danh dau giua chung). `AutoUploader.thieu_de_chay` (chuyen tu JobPanel._missing) bao acc chua danh dau.
+- Che do thu `lichThu` cho duong dang thang (`upload_truc_tiep(lich_thu=True)`): dien gio, doi Facebook ghi dung gio
+  roi bao `schedule-thu-ok`, KHONG bam Schedule/Post (kieu B: dung truoc nut chot).
+- Comment link tren trang ca nhan: muc hang cho co `canhan=True`, `pages=[]`; MangTrinhDuyet bo buoc tim id trang;
+  `comment_bai(canhan=True)` bo quyen Page (`fblocale.bo_quyen_page`, khong cookie `i_user`) roi mo /me -> comment
+  dung ten acc. Van bang Firefox cua acc qua proxy cua acc, khong co cho goi mang moi.
+- Nut "Bat che do chuyen nghiep" tren acc DA bat san (sua 15/12): menu "..." cua trang ca nhan ghi "Turn off pro mode",
+  khong khop PRO_KEYS -> bao `no-pro-item`. Them "pro mode" vao PRO_KEYS -> `already-pro` -> tu danh dau Bat.
+  `no-pro-item` gio kem danh sach muc menu de do lan sau.
+- Bat/tat tu dong dang hang loat: chon nhieu trang -> chuot phai -> "Bat/Tat tu dong dang (N trang)"; trang thieu cai
+  dat thi bo qua va liet ke ly do.
+- Trang soan bai rieng /post/create (do that 15/12, ca 2 acc): bam "What's on your mind?" co luc Facebook mo CA
+  TRANG /post/create thay vi hop thoai -> trang tai lai, agent chay lai tren do. Trang nay KHONG co [role="dialog"]:
+  o soan, "Add AI label", "Post audience", nut "Schedule"/"Post" nam trong [role="main"]; video xem truoc o cot
+  "Preview" ben ngoai main. `ttTrangSoan` nhan ra trang -> runGroup khong tim nut mo o soan, gan file luon;
+  `ttD(doc)` = pham vi tim nut: hop thoai, them main CHI tren /post/create (trang thuong main la bang tin, co nut
+  "Share" cua bai khac). Chong dang trung khi trang tai lai van nho dau `lvc_tt` trong sessionStorage.

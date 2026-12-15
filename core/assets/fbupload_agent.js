@@ -3585,8 +3585,13 @@ if (typeof sendAsyncMessage === "function") {
         }
       } catch (eS) {}
     }
-    var o = findComposerEntry(win, doc);
-    if (!o) {
+    // Giao dien moi (do that 15/12, trang ca nhan): bam "What's on your mind?" -> Facebook mo CA TRANG
+    // /post/create (khong phai hop thoai), trang tai lai -> agent chay lai O DAY. O soan da mo san.
+    var trangSoan = !!cmd.dich && ttTrangSoan(win);
+    var o = trangSoan ? null : findComposerEntry(win, doc);
+    if (trangSoan) {
+      report("composer-page", win.location.pathname + String.fromCharCode(10) + ttDump(win, doc));
+    } else if (!o) {
       try { dumpPage(doc, true); } catch (eD) {} (function () {
         var dn2 = laTrangDangNhap(win, doc, win.location.href || "");
         if (dn2) { report("logged-out", dn2.slice(0, 160)); return; }
@@ -3595,13 +3600,15 @@ if (typeof sendAsyncMessage === "function") {
       })();
       return;
     }
-    report("composer-found", textOf(o));
-    if (!clickIt(win, o)) { return; }
+    if (o) {
+      report("composer-found", textOf(o));
+      if (!clickIt(win, o)) { return; }
+    }
 
     var giay = 0;
     var doiHop = win.setInterval(function () {
       giay += 1;
-      var hop = openDialog(doc);
+      var hop = openDialog(doc) || (trangSoan ? doc.body : null);
       // Bai chi co chu: khong gan file nao ca. Hop soan bai mo ra la dien chu
       // duoc luon -- gan file .txt vao thi bai lai co mot tep dinh kem.
       if (hop && cmd.kind === "text") {
@@ -3704,9 +3711,21 @@ if (typeof sendAsyncMessage === "function") {
   /* ------------------------------------------- dang THANG (trang ca nhan / fanpage) */
 
   /** Moi thu bam duoc trong cac HOP THOAI / MENU dang hien (chi de soi giao dien). */
+  /** Dang o trang soan bai rieng /post/create (khong phai hop thoai). */
+  function ttTrangSoan(win) {
+    try { return /^\/post\/create\/?$/.test(win.location.pathname || ""); } catch (e) { return false; }
+  }
+
+  /** Pham vi tim nut cua composer: hop thoai; o trang soan /post/create (khong co hop thoai) thi
+   *  them vung main. */
+  function ttD(doc) {
+    return ttTrangSoan(doc.defaultView) ? ':is([role="dialog"],[role="main"])' : '[role="dialog"]';
+  }
+
   function ttDump(win, doc) {
     var ra = [];
-    var ds = doc.querySelectorAll('[role="dialog"], [role="menu"], [role="listbox"]');
+    var ds = doc.querySelectorAll('[role="dialog"], [role="menu"], [role="listbox"]'
+                                  + (ttTrangSoan(win) ? ', [role="main"]' : ''));
     for (var d = 0; d < ds.length; d++) {
       var r0 = ds[d].getBoundingClientRect();
       if (r0.width < 10 || r0.height < 10) { continue; }
@@ -3742,11 +3761,12 @@ if (typeof sendAsyncMessage === "function") {
   /** Hop soan bai THAT. Gan file xong Facebook dung THEM mot hop "Create post" (hop cu thanh hop
    *  bong, rong, o duoi) -> hop that la hop CO MEDIA; bai chi chu thi hop co o soan. */
   function ttHop(doc, cmd) {
-    var ds = doc.querySelectorAll('[role="dialog"]'), chon = null;
+    var ds = doc.querySelectorAll(ttD(doc)), chon = null, trang = ttTrangSoan(doc.defaultView);
     for (var i = 0; i < ds.length; i++) {
       if (!ttHien(ds[i]) || !ds[i].querySelector('[contenteditable="true"]')) { continue; }
-      if (cmd.kind === "text"
-          || ds[i].querySelector('video, img[src^="blob:"], img[src^="data:image/jp"]')) { chon = ds[i]; }
+      // Trang /post/create: video xem truoc nam o cot "Preview" BEN NGOAI vung main.
+      if (cmd.kind === "text" || ds[i].querySelector('video, img[src^="blob:"], img[src^="data:image/jp"]')
+          || (trang && ds[i].getAttribute("role") === "main" && doc.querySelector("video"))) { chon = ds[i]; }
     }
     return chon;
   }
@@ -3755,7 +3775,7 @@ if (typeof sendAsyncMessage === "function") {
 
   /** Cac nut Next / Dang bam duoc THAT (giua nut khong bi gi che) trong moi hop thoai. */
   function ttNutXanh(win, doc, lich) {
-    var ra = [], els = doc.querySelectorAll('[role="dialog"] [role="button"], [role="dialog"] button');
+    var ra = [], els = doc.querySelectorAll(ttD(doc) + ' [role="button"], ' + ttD(doc) + ' button');
     for (var i = 0; i < els.length; i++) {
       var e = els[i];
       if (!ttHien(e) || e.getAttribute("aria-disabled") === "true") { continue; }
@@ -3805,7 +3825,7 @@ if (typeof sendAsyncMessage === "function") {
     clickIt(win, nut);
     function dong() {
       // Dong chua radio ma chu bat dau bang "Public / Công khai".
-      var rs = doc.querySelectorAll('[role="dialog"] input[type="radio"]');
+      var rs = doc.querySelectorAll(ttD(doc) + ' input[type="radio"]');
       for (var i = 0; i < rs.length; i++) {
         for (var p = rs[i].parentElement, n = 0; p && n < 10; p = p.parentElement, n++) {
           var t = textOf(p);
@@ -3821,7 +3841,7 @@ if (typeof sendAsyncMessage === "function") {
       report("tt-ds", "radio Công khai thấy, checked=" + rd.checked);
       if (!rd.checked) { clickIt(win, rd); }
       win.setTimeout(function () {
-        var h = rd.closest('[role="dialog"]') || ttHop(doc, cmd), cb = h && h.querySelector('input[type="checkbox"]');
+        var h = rd.closest(ttD(doc)) || ttHop(doc, cmd), cb = h && h.querySelector('input[type="checkbox"]');
         var macDinh = false;
         if (cb) {
           if (!cb.checked && cb.getAttribute("aria-disabled") !== "true") { clickIt(win, cb); }
@@ -3858,7 +3878,7 @@ if (typeof sendAsyncMessage === "function") {
       if (batAi()) { report("tt-ai", "nhãn AI đã bật sẵn"); xong(true); return; }
       clickIt(win, sw0);
       ttCho(win, 5, function () {
-        var k = ttNut(doc, /^(got it|đã hiểu|ok)$/i, '[role="dialog"] [role="button"]');
+        var k = ttNut(doc, /^(got it|đã hiểu|ok)$/i, ttD(doc) + ' [role="button"]');
         if (k) { clickIt(win, k); }
         return batAi();
       }, function (b) {
@@ -3875,13 +3895,13 @@ if (typeof sendAsyncMessage === "function") {
     if (!nut) { report("tt-ai", "composer này không có nút nhãn AI — bỏ qua"); xong(true); return; }
     if (/ai label on|đang bật|nhãn ai: bật/i.test(ttNhan(nut))) { report("tt-ai", "nhãn AI đã bật sẵn"); xong(true); return; }
     clickIt(win, nut);
-    function cong() { return ttNut(doc, TT_AI, '[role="dialog"] [role="switch"], [role="dialog"] input[type="checkbox"]'); }
+    function cong() { return ttNut(doc, TT_AI, ttD(doc) + ' [role="switch"], ' + ttD(doc) + ' input[type="checkbox"]'); }
     ttCho(win, 10, cong, function (sw) {
       if (!sw) { xong(false, "không thấy công tắc nhãn AI"); return; }
       if (sw.getAttribute("aria-checked") !== "true" && !sw.checked) { clickIt(win, sw); }
       win.setTimeout(function () {
         var s2 = cong(), bat = !!s2 && (s2.getAttribute("aria-checked") === "true" || s2.checked);
-        var ok = ttNut(doc, /^(got it|đã hiểu|ok|done|xong)$/i, '[role="dialog"] [role="button"]');
+        var ok = ttNut(doc, /^(got it|đã hiểu|ok|done|xong)$/i, ttD(doc) + ' [role="button"]');
         if (!bat || !ok) { xong(false, "công tắc nhãn AI bật=" + bat + " nút xong=" + !!ok); return; }
         clickIt(win, ok);
         ttCho(win, 8, function () { return !cong(); }, function (dong2) {
@@ -3907,7 +3927,7 @@ if (typeof sendAsyncMessage === "function") {
   var TT_LICH_DONG = /^(scheduling options|(tùy|tuỳ|lựa) chọn (lên lịch|đặt lịch|lịch))/i;
   var TT_LICH_SAU = /^(schedule for later|(lên lịch|đặt lịch|hẹn giờ) .*sau.*)$/i;
   var TT_LICH_NUT = /^(schedule|schedule (post|reel)|lên lịch|đặt lịch|hẹn giờ|lên lịch đăng)$/i;
-  var TT_LICH_SEL = '[role="dialog"] [role="button"], [role="dialog"] button';
+  function ttLichSel(doc) { return ttD(doc) + ' [role="button"], ' + ttD(doc) + ' button'; }
   //: Ban khac cua khung ngay/gio (gap 13/12, tieng Viet): 2 radio "Đăng ngay / Lên lịch" + nut "Xong".
   var TT_LICH_XONG = /^(done|xong)$/i;
   var THU_EN = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -4005,14 +4025,14 @@ if (typeof sendAsyncMessage === "function") {
 
   /** Dong "Scheduling options" cua "Reel settings", hoac null. */
   function ttDongLich(doc) {
-    var els = doc.querySelectorAll(TT_LICH_SEL + ', [role="dialog"] [role="link"], [role="dialog"] [role="listitem"]');
+    var els = doc.querySelectorAll(ttLichSel(doc) + ', ' + ttD(doc) + ' [role="link"], ' + ttD(doc) + ' [role="listitem"]');
     for (var i = 0; i < els.length; i++) {
       var e = els[i];
       if (ttHien(e) && (TT_LICH_DONG.test(textOf(e)) || TT_LICH_DONG.test(e.getAttribute("aria-label") || ""))
           && ttTren(doc, e, 0)) { return e; }
     }
     // Dong khong mang role nao: bam thang vao chu (tieu de hop ngay/gio cung chu nay -> loai ra).
-    els = doc.querySelectorAll('[role="dialog"] span, [role="dialog"] div');
+    els = doc.querySelectorAll(ttD(doc) + ' span, ' + ttD(doc) + ' div');
     for (i = 0; i < els.length; i++) {
       e = els[i];
       if (!e.children.length && ttHien(e) && TT_LICH_DONG.test(textOf(e))
@@ -4035,14 +4055,14 @@ if (typeof sendAsyncMessage === "function") {
 
   /** O ngay (``doc1`` = ttDocNgay) / o gio (ttDocGio) dang hien: theo gia tri, khong co thi theo nhan. */
   function ttONhap(doc, doc1, nhan) {
-    var els = doc.querySelectorAll('input, [role="dialog"] [role="combobox"]'), theoNhan = null;
+    var els = doc.querySelectorAll('input, ' + ttD(doc) + ' [role="combobox"]'), theoNhan = null;
     for (var i = 0; i < els.length; i++) {
       var o = els[i];
       if (!ttHien(o) || o.getAttribute("role") === "spinbutton"
           || /^(hidden|file|checkbox|radio|search)$/.test(o.type || "")) { continue; }
       if (doc1(ttGiaTri(o)) !== null) { return o; }
       var bao = o.closest("label"), id = o.getAttribute("aria-labelledby"), lb = id && doc.getElementById(id);
-      if (!theoNhan && o.closest('[role="dialog"]')
+      if (!theoNhan && o.closest(ttD(doc))
           && (nhan.test(nhanCua(o)) || (bao && nhan.test(textOf(bao))) || (lb && nhan.test(textOf(lb))))) {
         theoNhan = o;
       }
@@ -4187,7 +4207,7 @@ if (typeof sendAsyncMessage === "function") {
 
   /** Trong composer co cho nao ghi dung gio hen khong (kieu B, sau khi chot). */
   function ttThayGio(doc, lich) {
-    var els = doc.querySelectorAll('[role="dialog"] [role="button"], [role="dialog"] span');
+    var els = doc.querySelectorAll(ttD(doc) + ' [role="button"], ' + ttD(doc) + ' span');
     for (var i = 0; i < els.length; i++) {
       if (ttHien(els[i]) && ttPhuDeDung(textOf(els[i]), lich)) { return true; }
     }
@@ -4264,6 +4284,8 @@ if (typeof sendAsyncMessage === "function") {
       if (kieuB) {
         ttCho(win, 15, function () { return ttNutChot(win, doc, nutMo); }, an(function (n) {
           if (!n) { het(false, "điền xong ngày / giờ mà không thấy nút chốt"); return; }
+          // Kieu B: nut chot co the GUI bai luon -> che do thu dung TRUOC khi bam.
+          if (cmd.lichThu) { het(true, "đã điền " + lich.ngay + " " + lich.gio + ", KHÔNG bấm '" + textOf(n) + "' (thử)"); return; }
           ttDanhDau(win, cmd);
           var chuNut = textOf(n);
           clickIt(win, n);
@@ -4272,7 +4294,7 @@ if (typeof sendAsyncMessage === "function") {
         return;
       }
       function nut() {
-        var n = ttNut(doc, TT_LICH_SAU, TT_LICH_SEL);
+        var n = ttNut(doc, TT_LICH_SAU, ttLichSel(doc));
         return n && n.getAttribute("aria-disabled") !== "true" ? n : ttNutXongLich(doc);
       }
       ttCho(win, 15, nut, an(function (n) {
@@ -4311,6 +4333,8 @@ if (typeof sendAsyncMessage === "function") {
       ttHenGio(win, doc, cmd, nutMo, b, function (ok, vi) {
         dangHen = false; nghi = giay + 2;
         if (!ok) { henHong(vi); return; }
+        // CHI DE KIEM: Facebook da ghi dung gio -> dung han, khong bam Schedule / Post.
+        if (cmd.lichThu) { win.clearInterval(t); report("schedule-thu-ok", vi); return; }
         daHen = true; report("scheduled", vi);
         if (b) { daDang = giay; }
       });
@@ -4351,7 +4375,7 @@ if (typeof sendAsyncMessage === "function") {
           }
         }
         if (daDang) {
-          mat = ttHop(doc, cmd) || (cmd.lich && ttNut(doc, TT_LICH_NUT, TT_LICH_SEL)) ? 0 : mat + 1;
+          mat = ttHop(doc, cmd) || (cmd.lich && ttNut(doc, TT_LICH_NUT, ttLichSel(doc))) ? 0 : mat + 1;
           if (mat >= 3) {
             win.clearInterval(t);
             // Cho them de Facebook gui not bai truoc khi tool dong trinh duyet.
@@ -4381,7 +4405,8 @@ if (typeof sendAsyncMessage === "function") {
             thayDang = thayDang || giay;
             if (giay - thayDang >= 20) {
               henHong(daHen ? "hẹn giờ xong mà nút vẫn là '" + n.chu + "'"
-                            : "đã tới nút '" + n.chu + "' mà không thấy dòng 'Scheduling options'");
+                            : "đã tới nút '" + n.chu + "' mà không thấy dòng 'Scheduling options'"
+                              + (cmd.dich === "canhan" ? " (trang cá nhân chỉ hẹn giờ được khi acc đã bật chế độ chuyên nghiệp)" : ""));
               return;
             }
           }
