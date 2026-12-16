@@ -3793,6 +3793,31 @@ if (typeof sendAsyncMessage === "function") {
     return ra;
   }
 
+  /** Hop goi y #hashtag / @tag cua o soan dang xo (mo ta ket thuc bang "#bodycam"), hoac null. No CHE
+   *  dong "Scheduling options" / nut Post / Schedule (nguoi dung bao 16/12). Danh sach gio "12:15 PM"
+   *  cua hop hen gio cung la listbox -> chi nhan muc bat dau bang # hoac @. */
+  function ttGoiYMo(doc) {
+    var ds = doc.querySelectorAll('[role="listbox"] [role="option"]');
+    for (var i = 0; i < ds.length; i++) {
+      if (ttHien(ds[i]) && /^\s*[#@]/.test(textOf(ds[i]))) { return ds[i].closest('[role="listbox"]'); }
+    }
+    return null;
+  }
+
+  /** Dong hop goi y nhu nguoi: go dau cach THAT sau #tag (tag ket thuc, goi y tu tat; mo ta chi them mot
+   *  dau cach cuoi). O soan mat tieu diem thi KHONG go (Space bam nham nut). Thu that 16/12: mat tieu diem
+   *  goi y van mo, hop soan khong co tieu de nao bam duoc, con bam BAT KY dau ngoai hop goi y la no dong
+   *  -> bam vao body bang su kien trong trang (chuot that theo toa do co the trung lop nen, dong hop soan). */
+  function ttDongGoiY(win, doc) {
+    var lay = layLaiTieuDiem(win, doc), a = doc.activeElement;
+    if (a && a.isContentEditable) {
+      var loi = phimTip(win, " ", 32, "Space");
+      return (loi ? "gõ dấu cách lỗi: " + loi : "gõ dấu cách") + (lay ? " (" + lay + ")" : "");
+    }
+    bamVaoO(win, doc.body);
+    return "ô soạn mất tiêu điểm — bấm ra nền trang";
+  }
+
   /** Cho ``tim()`` ra thu gi do (moi 500ms), het gio -> xong(null). */
   function ttCho(win, giay, tim, xong) {
     var n = 0, t = win.setInterval(function () {
@@ -4327,7 +4352,7 @@ if (typeof sendAsyncMessage === "function") {
    *  Bai HEN GIO (cmd.lich): hen xong roi bam "Schedule"; KHONG BAO GIO bam "Post". */
   function ttBamDang(win, doc, cmd) {
     var giay = 0, nghi = 0, daDang = 0, mat = 0, bao = "", tuChoi = 0, tuChoiKe = 0;
-    var dangHen = false, daHen = false, thayDang = 0, kieuB = false, daGui = false;
+    var dangHen = false, daHen = false, thayDang = 0, kieuB = false, daGui = false, dongGoiY = 0;
     function henGio(nutMo, b) {
       dangHen = true; kieuB = b;
       ttHenGio(win, doc, cmd, nutMo, b, function (ok, vi) {
@@ -4390,6 +4415,13 @@ if (typeof sendAsyncMessage === "function") {
           return;
         }
         if (dangHen || giay < nghi) { return; }
+        // Goi y hashtag xo ra che nut -> dong truoc (toi da 3 lan, roi de luong cu bao loi kem ttDump).
+        var goiY = dongGoiY < 3 ? ttGoiYMo(doc) : null;
+        if (goiY) {
+          dongGoiY += 1; nghi = giay + 2;
+          report("tt-dong-goi-y", "gợi ý '" + textOf(goiY).slice(0, 40) + "' che nút — " + ttDongGoiY(win, doc));
+          return;
+        }
         var dong = cmd.lich && !daHen ? ttDongLich(doc) : null;
         if (dong) { henGio(dong, false); return; }
         var ds = ttNutXanh(win, doc, !!cmd.lich);

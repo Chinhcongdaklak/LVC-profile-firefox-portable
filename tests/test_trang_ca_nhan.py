@@ -249,3 +249,43 @@ def test_pham_vi_tim_nut_gom_main_chi_o_trang_soan(js):
 def test_o_soan_trang_rieng_nhan_video_xem_truoc_ngoai_main(js):
     than = _ham(js, "ttHop", "ttNutXanh")
     assert 'ds[i].getAttribute("role") === "main" && doc.querySelector("video")' in than
+
+
+# --- Hộp gợi ý hashtag che nút (người dùng báo 16/12, ảnh "Reel settings") -------------------------
+# Mô tả kết thúc bằng "#bodycam": dán xong Facebook xổ danh sách gợi ý (#bodycamera, …) che dòng
+# "Scheduling options" / nút Post / Schedule. ttNutXanh và ttDongLich bỏ qua nút bị che (đúng), nên
+# agent đứng chờ rồi báo no-publish-button / schedule-failed. Phải đóng hộp gợi ý TRƯỚC khi tìm nút.
+
+def test_dong_goi_y_hashtag_truoc_khi_tim_nut(js):
+    than = _ham(js, "ttBamDang", "ttChay")
+    chinh = than[than.index("if (dangHen || giay < nghi) { return; }"):]
+    assert 'report("tt-dong-goi-y"' in chinh
+    assert chinh.index("ttGoiYMo(doc)") < chinh.index("ttDongLich(doc)")
+    assert chinh.index("ttGoiYMo(doc)") < chinh.index("ttNutXanh(win, doc, !!cmd.lich)")
+
+
+def test_chi_nhan_goi_y_hashtag_hoac_tag(js):
+    """Danh sách giờ trong hộp hẹn giờ ("12:15 PM") cũng là listbox: không được đóng nhầm nó."""
+    than = _ham(js, "ttGoiYMo", "ttDongGoiY")
+    assert '[role="option"]' in than
+    m = re.search(r"/(\^\\s\*\[#@\])/\.test\(", than)
+    mau = re.compile(m.group(1))
+    assert mau.search("#bodycamera") and mau.search(" @followers")
+    assert not mau.search("12:15 PM") and not mau.search("Public")
+
+
+def test_dong_goi_y_chi_go_phim_khi_dang_o_o_soan(js):
+    """Space khi tiêu điểm đang ở nút sẽ bấm nhầm nút: chỉ gõ khi đang ở ô soạn."""
+    than = _ham(js, "ttDongGoiY", "ttCho")
+    assert "isContentEditable" in than
+    assert than.index("isContentEditable") < than.index('phimTip(win, " ", 32, "Space")')
+
+
+def test_mat_tieu_diem_thi_bam_nen_trang_bang_su_kien_trong_trang(js):
+    """Thử thật 16/12 (ép ô soạn mất tiêu điểm, 2 acc, cá nhân + fanpage): hộp gợi ý KHÔNG tự đóng khi mất
+    tiêu điểm, hộp soạn không có tiêu đề nào bấm được, còn một cú bấm bất kỳ ra ngoài hộp gợi ý thì đóng nó.
+    -> bấm vào body bằng sự kiện trong trang; KHÔNG dùng chuột thật theo toạ độ (trúng lớp nền là đóng hộp soạn)."""
+    than = _ham(js, "ttDongGoiY", "ttCho")
+    assert "bamVaoO(win, doc.body)" in than
+    assert "bamThatVaoO" not in than
+    assert "ttDongGoiY(win, doc));" in _ham(js, "ttBamDang", "ttChay")
