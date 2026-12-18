@@ -3267,6 +3267,332 @@ if (typeof sendAsyncMessage === "function") {
     return null;
   }
 
+  // ------------------------------------------------ KIEM NHAN AI (nguoi dung chot 18/12)
+  // Lenh {action:"nhanai", ma, url, daKiem:[id], toiDa} (core/fbbusiness.kiem_nhan_ai): tool da mo dong
+  // thoi gian cua page (dung ten Page qua cookie i_user) hoac trang ca nhan. Luot tu bai moi nhat: bai
+  // video co chu "AI content" -> "co_san"; chua co -> "..." -> "Edit post" -> bat nhan AI -> luu.
+  // Do that 18/12, Facebook co HAI kieu sua tuy page:
+  //  A. chuyen sang trang /post/edit/?story_id=...: cong tac "Add AI label" (khong aria-label) + "Save".
+  //  B. hop "Edit post": o [aria-label="AI label off"] -> bang "Labeling your content" (cong tac
+  //     aria-label "Add AI label", nut "Got it") -> "Next" -> nut luu.
+  // Ket qua giu trong sessionStorage "lvc_na_<ma>" (kieu A tai lai trang). Khong nghi ngau nhien:
+  // cho Facebook luu xong roi moi sang bai sau.
+  var NA_NHAN = /^(ai content|nội dung ai|thông tin ai|ai info|made with ai)$/i;
+  var NA_NUT_BAI = '[aria-label^="Actions for this post"], [aria-label^="Hành động với bài viết"]';
+  var NA_SUA = /^(edit post|edit reel|chỉnh sửa bài viết|chỉnh sửa thước phim)$/i;
+  var NA_CONG_TAC = /^(add ai label|thêm nhãn ai|gắn nhãn ai)/i;
+  var NA_O_AI = /^(ai label|nhãn ai)/i;
+  var NA_LUU = /^(save|lưu)$/i;
+  var NA_TIEP = /^(next|tiếp|tiếp tục)$/i;
+  var NA_DA_HIEU = /^(got it|đã hiểu|ok)$/i;
+  var NA_DONG = /^(close|đóng)$/i;
+  var NA_BO = /^(discard|leave|leave page|bỏ|rời khỏi|rời trang)$/i;
+
+  function naDoc(win, cmd) {
+    var st = null;
+    try { st = JSON.parse(win.sessionStorage.getItem("lvc_na_" + (cmd.ma || "1")) || "null"); } catch (e) {}
+    return st || { kq: {}, dang: "", luu: "", goc: "", xong: false };
+  }
+  function naGhi(win, cmd, st) {
+    try { win.sessionStorage.setItem("lvc_na_" + (cmd.ma || "1"), JSON.stringify(st)); } catch (e) {}
+  }
+  /** Nut hien va bam duoc (Facebook de nut "Save" mo cho toi khi co thay doi). */
+  function naNut(goc, re, sel) {
+    var els = goc ? goc.querySelectorAll(sel || '[role="button"], button') : [];
+    for (var i = 0; i < els.length; i++) {
+      if (ttHien(els[i]) && els[i].getAttribute("aria-disabled") !== "true" && !els[i].disabled
+          && (re.test(els[i].getAttribute("aria-label") || "") || re.test(textOf(els[i])))) { return els[i]; }
+    }
+    return null;
+  }
+  function naKhoi(nut) {
+    var p = nut.closest("[aria-posinset]");
+    if (p) { return p; }
+    for (p = nut; p; p = p.parentElement) {
+      if (p.getAttribute && p.getAttribute("role") === "article") { return p; }
+    }
+    return null;
+  }
+  //: Id bai = id video. Do that 18/12: link /reel/<id> chi hien khi re chuot vao moc gio, con khung
+  //: video co san data-video-id (trung id reel). Link de du phong.
+  var NA_ID = [/\/(?:reel|videos)\/(?:[^\/?#]+\/)?(\d{6,})/, /[?&]v=(\d{6,})/,
+               /[?&](?:story_fbid|fbid)=(\d{6,}|pfbid\w+)/, /\/posts\/(pfbid\w+|\d{6,})/];
+  function naIdBai(bai) {
+    var v = bai.querySelector("[data-video-id]");
+    if (v && /^\d{6,}$/.test(v.getAttribute("data-video-id") || "")) { return v.getAttribute("data-video-id"); }
+    var a = bai.querySelectorAll("a[href]");
+    for (var k = 0; k < NA_ID.length; k++) {
+      for (var i = 0; i < a.length; i++) {
+        var m = NA_ID[k].exec(a[i].getAttribute("href") || "");
+        if (m) { return m[1]; }
+      }
+    }
+    return "";
+  }
+  function naCoNhan(bai) {
+    var els = bai.querySelectorAll('[role="button"], a, span');
+    for (var i = 0; i < els.length; i++) { if (NA_NHAN.test(textOf(els[i]))) { return true; } }
+    return false;
+  }
+  function naGom(doc) {
+    var nuts = doc.querySelectorAll(NA_NUT_BAI), ds = [], da = [];
+    for (var i = 0; i < nuts.length; i++) {
+      var bai = naKhoi(nuts[i]);
+      if (!bai || da.indexOf(bai) !== -1) { continue; }
+      da.push(bai);
+      ds.push({ nut: nuts[i], id: naIdBai(bai), coNhan: naCoNhan(bai),
+                video: !!bai.querySelector('[data-video-id], video, a[href*="/reel/"], a[href*="/videos/"], a[href*="watch/?v="]') });
+    }
+    return ds;
+  }
+  /** Bai thuoc luot nay: bai moi tu tren xuong, dung khi du toiDa hoac gap 3 bai lien nhau da kiem. */
+  function naPham(ds, daKiem, toiDa) {
+    var pham = [], lienTiep = 0;
+    for (var i = 0; i < ds.length; i++) {
+      if (ds[i].id && daKiem.indexOf(ds[i].id) !== -1) {
+        lienTiep += 1;
+        if (lienTiep >= 3) { return { pham: pham, du: true }; }
+        continue;
+      }
+      lienTiep = 0;
+      pham.push(ds[i]);
+      if (pham.length >= toiDa) { return { pham: pham, du: true }; }
+    }
+    return { pham: pham, du: false };
+  }
+  function naQuet(win, doc, cmd, xong) {
+    var daKiem = (cmd.daKiem || []).map(String), lan = 0, truoc = -1, yen = 0;
+    (function buoc() {
+      var ds = naGom(doc);
+      if (naPham(ds, daKiem, cmd.toiDa || 30).du || lan >= 30 || yen >= 3) { xong(ds); return; }
+      yen = ds.length === truoc ? yen + 1 : 0;
+      truoc = ds.length;
+      lan += 1;
+      win.scrollBy(0, 1600);
+      win.setTimeout(buoc, 3000);
+    })();
+  }
+  /** Ghi ket qua bai khong can sua; tra bai dau tien can bat nhan. */
+  function naChon(st, pham) {
+    for (var i = 0; i < pham.length; i++) {
+      var b = pham[i];
+      if (!b.id || st.kq[b.id]) { continue; }
+      if (!b.video) { st.kq[b.id] = "khong_video"; continue; }
+      if (b.coNhan) { st.kq[b.id] = "co_san"; report("nhanai-bai", b.id + ": có nhãn sẵn"); continue; }
+      return b;
+    }
+    return null;
+  }
+  function naDsNut(doc) {
+    var dl = doc.querySelectorAll('[role="dialog"]'), ra = [];
+    for (var d = 0; d < dl.length; d++) {
+      if (!ttHien(dl[d])) { continue; }
+      ra.push("<" + textOf(dl[d]).slice(0, 30) + ">");
+      var bs = dl[d].querySelectorAll('[role="button"], button, [role="switch"]');
+      for (var i = 0; i < bs.length && ra.length < 25; i++) { if (ttHien(bs[i])) { ra.push(ttNhan(bs[i]).slice(0, 30)); } }
+    }
+    return JSON.stringify(ra).slice(0, 700);
+  }
+  /** Cong tac nhan AI: kieu B co aria-label; kieu A thi chu cua dong chua no. */
+  function naCongTac(doc) {
+    var sw = doc.querySelectorAll('[role="switch"], input[type="checkbox"]');
+    for (var i = 0; i < sw.length; i++) {
+      if (NA_CONG_TAC.test(sw[i].getAttribute("aria-label") || "")) { return sw[i]; }
+      for (var p = sw[i].parentElement, n = 0; p && n < 8; p = p.parentElement, n++) {
+        var t = textOf(p);
+        if (!t) { continue; }
+        if (NA_CONG_TAC.test(t)) { return sw[i]; }
+        break;
+      }
+    }
+    return null;
+  }
+  function naBat(sw) { return !!sw && (sw.getAttribute("aria-checked") === "true" || sw.checked === true); }
+  function naHopSua(doc) {
+    var dl = doc.querySelectorAll('[role="dialog"]');
+    for (var i = dl.length - 1; i >= 0; i--) {
+      if (ttHien(dl[i]) && /^(edit post|chỉnh sửa bài viết)/i.test(textOf(dl[i]))) { return dl[i]; }
+    }
+    return null;
+  }
+  /** Hop dang mo co nut Save/Next (sau "Next" hop doi tieu de nen khong do theo "Edit post"). */
+  function naHopLuu(doc) {
+    var dl = doc.querySelectorAll('[role="dialog"]');
+    for (var i = dl.length - 1; i >= 0; i--) {
+      if (ttHien(dl[i]) && (ttNut(dl[i], NA_LUU) || ttNut(dl[i], NA_TIEP))) { return dl[i]; }
+    }
+    return null;
+  }
+  /** Dong hop sua bo do (bao loi giua chung), xac nhan "Discard" neu Facebook hoi. */
+  function naDongHop(win, doc, xong) {
+    var h = naHopLuu(doc) || naHopSua(doc), d = h && ttNut(h, NA_DONG);
+    if (!d) { xong(); return; }
+    clickIt(win, d);
+    ttCho(win, 3, function () { return naNut(doc, NA_BO, '[role="dialog"] [role="button"], [role="dialog"] button'); },
+      function (bo) {
+        if (bo) { clickIt(win, bo); }
+        win.setTimeout(xong, 1500);
+      });
+  }
+  /** Ghi ket qua bai dang sua roi lam tiep: kieu A tai lai dong thoi gian, kieu B lam ngay tai cho. */
+  function naKetQua(win, doc, cmd, st, kq) {
+    if (st.dang) { st.kq[st.dang] = kq; report("nhanai-bai", st.dang + ": " + kq); }
+    st.dang = "";
+    st.luu = "";
+    naGhi(win, cmd, st);
+    naDongHop(win, doc, function () {
+      if ((win.location.href || "").indexOf("/post/edit") !== -1) { win.location.href = st.goc; return; }
+      win.setTimeout(function () { naChay(win, cmd); }, 2000);
+    });
+  }
+  function naSua(win, doc, cmd, st, b) {
+    if (naHopSua(doc) || naHopLuu(doc)) {
+      // Hop sua bai truoc chua dong: doc o nhan AI trong do la doc nham bai. Tai lai trang cho sach.
+      report("nhanai-tai-lai", "hộp sửa bài trước chưa đóng — " + naDsNut(doc));
+      win.location.href = st.goc;
+      return;
+    }
+    st.dang = b.id;
+    st.luu = "";
+    naGhi(win, cmd, st);
+    report("nhanai-sua", b.id);
+    try { b.nut.scrollIntoView({ block: "center" }); } catch (e) {}
+    clickIt(win, b.nut);
+    ttCho(win, 6, function () { return ttNut(doc, NA_SUA, '[role="menuitem"]'); }, function (sua) {
+      if (!sua) {
+        phimTip(win, "Escape", 27);
+        naKetQua(win, doc, cmd, st, "loi: menu bài không có Edit post (chưa đứng tên Page?)");
+        return;
+      }
+      clickIt(win, sua);
+      ttCho(win, 20, function () {
+        return (win.location.href || "").indexOf("/post/edit") !== -1 ? "A" : naHopSua(doc);
+      }, function (x) {
+        if (!x) { naKetQua(win, doc, cmd, st, "loi: bấm Edit post nhưng không mở chỗ sửa"); return; }
+        if (x === "A") { naKieuA(win, doc, cmd, st); return; }
+        naKieuB(win, doc, cmd, st, x);
+      });
+    });
+  }
+  function naKieuA(win, doc, cmd, st) {
+    ttCho(win, 15, function () { return naCongTac(doc); }, function (sw) {
+      if (!sw) { naKetQua(win, doc, cmd, st, "loi: trang sửa không có công tắc nhãn AI"); return; }
+      if (naBat(sw)) { naKetQua(win, doc, cmd, st, "co_san"); return; }
+      clickIt(win, sw);
+      ttCho(win, 6, function () {
+        var k = naNut(doc, NA_DA_HIEU, '[role="dialog"] [role="button"]');
+        if (k) { clickIt(win, k); }
+        return naBat(naCongTac(doc));
+      }, function (bat) {
+        if (!bat) { naKetQua(win, doc, cmd, st, "loi: bấm công tắc nhãn AI không ăn"); return; }
+        ttCho(win, 8, function () { return naNut(doc, NA_LUU); }, function (luu) {
+          if (!luu) { naKetQua(win, doc, cmd, st, "loi: không thấy nút Save — " + naDsNut(doc)); return; }
+          st.luu = st.dang;       // trang tu chuyen di sau khi luu -> naChay biet la da luu
+          naGhi(win, cmd, st);
+          clickIt(win, luu);
+          ttCho(win, 60, function () {
+            return (win.location.href || "").indexOf("/post/edit") === -1 || !ttNut(doc, NA_LUU);
+          }, function (ok) {
+            naKetQua(win, doc, cmd, st, ok ? "da_bat" : "loi: bấm Save nhưng Facebook chưa lưu xong");
+          });
+        });
+      });
+    });
+  }
+  function naKieuB(win, doc, cmd, st, hop) {
+    // Hop hien tieu de "Edit post" truoc, cac o ben trong tai sau vai giay (do that 18/12).
+    ttCho(win, 15, function () {
+      return naNut(hop, NA_O_AI, '[role="button"][aria-label]') || naNut(doc, NA_O_AI, '[role="button"][aria-label]');
+    }, function (o) {
+      if (!o) { naKetQua(win, doc, cmd, st, "loi: hộp Edit post không có ô nhãn AI — " + naDsNut(doc)); return; }
+      naBatB(win, doc, cmd, st, o);
+    });
+  }
+  function naBatB(win, doc, cmd, st, o) {
+    var al = o.getAttribute("aria-label") || "";
+    if (!/(\boff\b|tắt)/i.test(al) && /(\bon\b|bật)/i.test(al)) { naKetQua(win, doc, cmd, st, "co_san"); return; }
+    clickIt(win, o);
+    ttCho(win, 8, function () { return naCongTac(doc); }, function (sw) {
+      if (!sw) { naKetQua(win, doc, cmd, st, "loi: không mở được bảng nhãn AI — " + naDsNut(doc)); return; }
+      if (!naBat(sw)) { clickIt(win, sw); }
+      ttCho(win, 5, function () { return naBat(naCongTac(doc)); }, function (bat) {
+        if (!bat) { naKetQua(win, doc, cmd, st, "loi: bấm công tắc nhãn AI không ăn"); return; }
+        var hieu = naNut(doc, NA_DA_HIEU, '[role="dialog"] [role="button"]');
+        if (hieu) { clickIt(win, hieu); }
+        var lan = 0;
+        (function buoc() {
+          // Sau "Next" la man "Reel settings" (nut Save + mot cong tac "Add AI label" nua). Uu tien Save.
+          ttCho(win, 10, function () {
+            var h = naHopLuu(doc), luu = h && naNut(h, NA_LUU);
+            return luu ? { h: h, luu: luu } : (h && naNut(h, NA_TIEP) ? { h: h, tiep: naNut(h, NA_TIEP) } : null);
+          }, function (x) {
+            if (!x) { naKetQua(win, doc, cmd, st, "loi: không thấy nút Next/Save — " + naDsNut(doc)); return; }
+            if (x.tiep) {
+              lan += 1;
+              if (lan > 3) { naKetQua(win, doc, cmd, st, "loi: bấm Next mãi không tới nút Save"); return; }
+              report("nhanai-b", "bấm " + ttNhan(x.tiep).slice(0, 30));
+              clickIt(win, x.tiep);
+              win.setTimeout(buoc, 2500);
+              return;
+            }
+            var sw2 = naCongTac(x.h);
+            if (sw2 && !naBat(sw2)) { clickIt(win, sw2); }
+            ttCho(win, 4, function () { return !sw2 || naBat(naCongTac(x.h)); }, function (bat2) {
+              if (!bat2) { naKetQua(win, doc, cmd, st, "loi: công tắc nhãn AI ở màn Save không bật"); return; }
+              st.luu = st.dang;
+              naGhi(win, cmd, st);
+              report("nhanai-b", "bấm " + ttNhan(x.luu).slice(0, 30));
+              clickIt(win, x.luu);
+              ttCho(win, 60, function () { return !naHopLuu(doc) && !naHopSua(doc); }, function (ok) {
+                naKetQua(win, doc, cmd, st, ok ? "da_bat" : "loi: bấm Save nhưng hộp sửa chưa đóng — " + naDsNut(doc));
+              });
+            });
+          });
+        })();
+      });
+    });
+  }
+  /** Cung mot dong thoi gian? (so duong dan + ?id=, bo cac tham so Facebook tu them). */
+  function naCho(win, href) {
+    try { var u = new win.URL(href); return u.pathname.replace(/\/+$/, "") + "?" + (u.searchParams.get("id") || ""); }
+    catch (e) { return href; }
+  }
+  function naChay(win, cmd) {
+    var doc = win.document, st = naDoc(win, cmd), href = win.location.href || "";
+    if (st.xong) { return; }
+    // Lan dau = dong thoi gian that (facebook.com/me da chuyen huong xong).
+    if (!st.goc) { st.goc = href; }
+    if (st.dang) {
+      if (href.indexOf("/post/edit") !== -1) { naGhi(win, cmd, st); naKieuA(win, doc, cmd, st); return; }
+      // Trang tai lai giua chung: da bam Save thi Facebook luu xong roi moi chuyen trang.
+      var kq = st.luu === st.dang ? "da_bat" : "loi: trang tải lại giữa chừng";
+      st.kq[st.dang] = kq;
+      report("nhanai-bai", st.dang + ": " + kq);
+      st.dang = "";
+      st.luu = "";
+    }
+    // Luu xong Facebook co the chuyen sang trang bai le -> ve dong thoi gian roi moi luot tiep.
+    // Ve 2 lan van lac (chinh goc tu chuyen huong) -> nhan trang dang dung lam goc, khong lap mai.
+    if (naCho(win, href) !== naCho(win, st.goc)) {
+      st.ve = (st.ve || 0) + 1;
+      if (st.ve <= 2) { naGhi(win, cmd, st); win.location.href = st.goc; return; }
+      st.goc = href;
+    }
+    st.ve = 0;
+    naGhi(win, cmd, st);
+    naQuet(win, doc, cmd, function (ds) {
+      var r = naPham(ds, (cmd.daKiem || []).map(String), cmd.toiDa || 30);
+      var b = naChon(st, r.pham);
+      if (b) { naSua(win, doc, cmd, st, b); return; }
+      var khongId = 0;
+      r.pham.forEach(function (x) { if (!x.id) { khongId += 1; st.kq["?" + khongId] = "loi: không đọc được id bài"; } });
+      st.xong = true;
+      naGhi(win, cmd, st);
+      report("nhanai-quet", ds.length + " bài trên trang, " + r.pham.length + " bài mới");
+      report("nhanai-done", JSON.stringify(st.kq));
+    });
+  }
+
   function runCommand(win, cmd) {
     var doc = win.document;
     if (cmd.action === "health") { khamTrang(win, doc, cmd); return; }
@@ -3288,7 +3614,8 @@ if (typeof sendAsyncMessage === "function") {
     // CHAN NGON NGU LA: cac buoc dang bai do nut theo chu Viet/Anh. Giao dien dang
     // la thu tieng khac (da gap Tay Ban Nha, Hebrew) thi do sai nut -> phai doi
     // ngon ngu TRUOC, khong dang lieu.
-    if (cmd.action === "upload" || cmd.action === "group" || cmd.action === "comment") {
+    if (cmd.action === "upload" || cmd.action === "group" || cmd.action === "comment"
+        || cmd.action === "nhanai") {
       var lg = "";
       try { lg = String(doc.documentElement.getAttribute("lang") || ""); } catch (eL) {}
       var goc_lg = lg.split("-")[0].toLowerCase();
@@ -3301,6 +3628,7 @@ if (typeof sendAsyncMessage === "function") {
       doiNgonNgu(win, doc, cmd);
       return;
     }
+    if (cmd.action === "nhanai") { naChay(win, cmd); return; }
     if (cmd.action === "comment") {
       // Trang tai lai SAU KHI da bam gui -> khong go/gui lan hai (comment trung).
       var da = "";
@@ -4906,7 +5234,10 @@ if (typeof sendAsyncMessage === "function") {
     // Comment link duoi bai fanpage (dung ten Page): chay tren trang fanpage o www.facebook.com.
     var binh_luan = (cmd.action === "comment"
                      && /^https:\/\/(www|web)\.facebook\.com\//.test(href));
-    if (!lenh_moi_noi && !truc_tiep && !binh_luan
+    // Kiem nhan AI: dong thoi gian page / trang ca nhan va trang /post/edit (kieu A) o www.facebook.com.
+    var kiem_nhan = (cmd.action === "nhanai"
+                     && /^https:\/\/(www|web)\.facebook\.com\//.test(href));
+    if (!lenh_moi_noi && !truc_tiep && !binh_luan && !kiem_nhan
         && href.indexOf("business.facebook.com") === -1
         && href.indexOf("facebook.com/groups/") === -1) { return; }
 

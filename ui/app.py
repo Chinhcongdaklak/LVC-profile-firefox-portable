@@ -1156,6 +1156,7 @@ class App(ctk.CTk):
         self._menu.add_command(label="🗑 Xoá profile (giữ acc)", command=self.delete_profiles)
         self._menu.add_command(label="💼 Bật chế độ chuyên nghiệp",
                                command=self.enable_professional_selected)
+        self._menu.add_command(label="🤖 Kiểm nhãn AI", command=self.kiem_nhan_ai_selected)
         # Doi User Agent: mot muc con moi category (iOS/Android/TV/Mac/Win...)
         from core import useragent as _ua
         ua_menu = self._make_menu(self._menu)
@@ -2672,6 +2673,7 @@ class App(ctk.CTk):
             "dang_nhap_cookie": self.relogin_cookie, "dang_nhap_web": self.login_web_selected,
             "tao_profile": self.create_profiles, "check_tuong": self.check_walls,
             "bat_chuyen_nghiep": self.enable_professional_selected,
+            "kiem_nhan_ai": self.kiem_nhan_ai_selected,
             "mo_profile": self.open_profiles, "dong_profile": self.close_profiles,
             "xoa_acc": self.delete_accounts, "doi_proxy": self.change_proxy,
             "check_proxy": self.check_proxies, "khop_mui_gio": self.match_identities,
@@ -3657,6 +3659,29 @@ class App(ctk.CTk):
         # Nghiep vu o mo-dun core/modun/bat_chuyen_nghiep (ADR-028).
         self.goi_modun("bat_chuyen_nghiep", selected, so_luong=workers,
                        tieu_de="Chế độ chuyên nghiệp", tu_tao_profile=True)
+
+    def kiem_nhan_ai_selected(self) -> None:
+        """Kiểm nhãn AI cho bài mới trên trang cá nhân + các fanpage của acc đang chọn (người dùng chốt 18/12)."""
+        selected = self._require_selection()
+        if not selected:
+            return
+        workers = min(self._so_luong(), len(selected))
+        if not messagebox.askyesno(
+                "Kiểm nhãn AI",
+                f"Kiểm nhãn AI cho {len(selected)} acc ({workers} luồng cùng lúc)?\n"
+                "Tool mở trình duyệt từng acc, đi trang cá nhân rồi từng fanpage acc quản lý: bài video "
+                "chưa có nhãn AI thì sửa bài, bật nhãn rồi lưu. Lần đầu xét 30 bài gần nhất mỗi trang, "
+                "các lần sau chỉ xét bài mới.\nAcc đang mở trình duyệt hoặc đang đăng bài sẽ bỏ qua.",
+                parent=self):
+            return
+
+        def khoa_acc(i: str) -> list:
+            # Khoá của job đăng bài (Facebook + X): đang bị giữ thì mô-đun bỏ qua acc.
+            return [ql._acc_lock(i) for ql in (getattr(self, "autoup", None), getattr(self, "autoup_x", None))
+                    if ql is not None]
+
+        self.goi_modun("kiem_nhan_ai", selected, so_luong=workers, tieu_de="Kiểm nhãn AI",
+                       khoa_acc=khoa_acc)
 
     def check_proxies(self) -> None:
         """Test proxy cua cac acc dang chon, ghi Live/Die vao cot "Trang thai".

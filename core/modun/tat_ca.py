@@ -20,6 +20,7 @@ from core.modun import doi_proxy, check_proxy, khop_mui_gio, bo_khop_mui_gio
 from core.modun import tao_fanpage_acc, tao_fanpage_bm, add_page_bm, tao_bm, xoa_bai
 # nhom dang_bai
 from core.modun import dang_fanpage_tu_dong, dang_nhom_tu_dong, quet_bai, nhan_tin_ai
+from core.modun import kiem_nhan_ai
 # nhom khac
 from core.modun import xoa_acc, extension, xoa_cache, doi_ten_file, mo_cung_windows, tuong_tac
 from core.modun import tuong_tac_x
@@ -36,7 +37,7 @@ _MODULES = (
     bat_chuyen_nghiep, doi_user_agent, mo_profile, dong_profile, mo_lai_profile,
     doi_proxy, check_proxy, khop_mui_gio, bo_khop_mui_gio,
     tao_fanpage_acc, tao_fanpage_bm, add_page_bm, tao_bm, xoa_bai,
-    dang_fanpage_tu_dong, dang_nhom_tu_dong, quet_bai, nhan_tin_ai,
+    dang_fanpage_tu_dong, dang_nhom_tu_dong, quet_bai, nhan_tin_ai, kiem_nhan_ai,
     xoa_acc, extension, xoa_cache, doi_ten_file, mo_cung_windows, tuong_tac, tuong_tac_x,
     dang_lai_x,
     kich_ban_x,

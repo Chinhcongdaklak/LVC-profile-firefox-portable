@@ -625,6 +625,74 @@ def comment_bai(manager, account, page_id: str = "", *, link: str, dau: str, chu
     return "xong_tag" if DAU_TAG in chi_tiet else "xong"
 
 
+def kiem_nhan_ai(manager, account, page_id: str = "", *, da_kiem: list, toi_da: int,
+                 log: Optional[Callable[[str], None]] = None, pid: str = "",
+                 timeout: Optional[float] = None) -> dict:
+    """Bật nhãn AI cho bài video chưa có nhãn trên trang cá nhân (``page_id`` rỗng) hoặc fanpage.
+
+    Người dùng chốt 18/12: khách đăng tay, tool đi lại từng bài. Không Graph, không token: Firefox của
+    acc qua proxy của acc; fanpage thì cookie ``i_user`` = id trang để đứng tên Page (chỉ khi đứng tên
+    Page mới có "Edit post"). Agent (action "nhanai") lướt dòng thời gian từ bài mới nhất, dừng khi đủ
+    ``toi_da`` bài mới hoặc gặp bài trong ``da_kiem``.
+
+    Trả ``{id bài: "da_bat" | "co_san" | "khong_video" | "loi: ..."}``. Ném BusinessError khi cả trang hỏng.
+    """
+    from . import fblocale
+
+    noi = log or (lambda _m: None)
+    pid = "" if not page_id else (str(pid or "").strip() or id_trang_moi(account, page_id))
+    if page_id and not pid:
+        raise BusinessError(f"Không tìm ra ID trang của fanpage {page_id} — kiểm tra lại "
+                            "ID fanpage và phiên đăng nhập của acc.")
+    url = f"https://www.facebook.com/profile.php?id={pid}" if pid else CANHAN_URL
+    profile = manager.profile_dir(account)
+    manager.close(account, wait=10.0)
+    clear(profile)
+    put_command(profile, action="nhanai", ma=str(int(time.time() * 1000)), url=url,
+                daKiem=[str(i) for i in da_kiem], toiDa=int(toi_da))
+    if pid:
+        dat_quyen_page(profile, pid)
+    else:
+        fblocale.bo_quyen_page(profile)
+    noi(f"mở {'fanpage ' + pid if pid else 'trang cá nhân'} để kiểm nhãn AI...")
+    manager.launch(account, url=url)
+
+    HONG = {"error", LANG_STATE}
+    nhan_hoso = f"nhanai-{pid or 'canhan'}"
+    try:
+        # Mỗi bài cần sửa: mở menu, sửa, lưu, tải lại dòng thời gian -> chừng một phút.
+        xong = wait_state(profile, {"nhanai-done"} | HONG | set(ACC_STATES),
+                          timeout=timeout or 180.0 + 60.0 * int(toi_da),
+                          app_dir=app_dir_cua(manager, account))
+        if xong is None:
+            _ho_so(manager, account, nhan_hoso, "trang không phản hồi")
+            raise BusinessError("Trang không phản hồi khi kiểm nhãn AI.")
+        state, chi_tiet = xong.get("state"), xong.get("detail") or ""
+        if state == BROWSER_GONE:
+            raise BusinessError(f"Trình duyệt đã đóng giữa chừng — {chi_tiet}.")
+        if state in ACC_STATES:
+            raise BusinessError(f"{ACC_STATES[state]} — {chi_tiet}")
+        if state == LANG_STATE:
+            raise BusinessError(f"{LANG_MARK}: giao diện đang là '{chi_tiet or '?'}' — phải đổi "
+                                "sang tiếng Anh hoặc tiếng Việt.")
+        if state in HONG:
+            _ho_so(manager, account, nhan_hoso, f"{state}: {chi_tiet}")
+            raise BusinessError(f"{state}: {chi_tiet}".strip(": "))
+    finally:
+        noi("đóng trình duyệt")
+        try:
+            manager.close(account, wait=15.0)
+        except OSError:
+            pass
+        clear(profile)
+        fblocale.bo_quyen_page(profile)
+    try:
+        kq = json.loads(chi_tiet)
+    except ValueError:
+        raise BusinessError(f"agent trả kết quả lạ: {chi_tiet[:120]}") from None
+    return {str(k): str(v) for k, v in (kq if isinstance(kq, dict) else {}).items()}
+
+
 def health_check(manager, account, page_id: str, timeout: float = 150.0) -> tuple:
     """Kham composer: mo len xem cac bo phan quen thuoc con khong. KHONG dang gi.
 
