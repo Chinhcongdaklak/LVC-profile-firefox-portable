@@ -60,6 +60,10 @@ NHAN_TRUC_TIEP = "Trực tiếp fanpage"
 ROTATE_TURN = "Luân phiên mỗi bài"
 ROTATE_DAY = "Mỗi acc đăng 1 ngày"
 
+#: Thu tu lay bai trong thu muc (AutoUpConfig.thu_tu "ten" / "cu_truoc").
+THU_TU_TEN = "Theo tên (A→Z)"
+THU_TU_CU = "Video cũ trước (ngày sửa)"
+
 
 class PagePickerDialog(BaseDialog):
     """Chon mot fanpage trong so cac fanpage acc dang quan ly."""
@@ -162,6 +166,11 @@ class JobPanel(ctk.CTkFrame):
             side="left", padx=6, pady=10)
         ctk.CTkButton(khung, text="Mở", width=60, fg_color="gray45",
                       command=self._open_folder).pack(side="left", padx=(0, 10), pady=10)
+        ctk.CTkLabel(khung, text="Thứ tự", anchor="w").pack(side="left", padx=(0, 4))
+        self.thu_tu_menu = ctk.CTkOptionMenu(
+            khung, width=190, values=[THU_TU_TEN, THU_TU_CU],
+            command=lambda _v: self._save_from_ui(quiet=True))
+        self.thu_tu_menu.pack(side="left", padx=(0, 10), pady=10)
 
         # --- Thu muc bai cho dang (chi nhom): noi luu media hang doi, dang xong xoa ---
         if self.auto.config.is_group:
@@ -1430,6 +1439,7 @@ class JobPanel(ctk.CTkFrame):
                                       or autoup_module.SPAM_NGAY_MAC_DINH))
         self._show_kind_row()
         self.delete_var.set(bool(cfg.delete_after))
+        self.thu_tu_menu.set(THU_TU_CU if cfg.thu_tu == "cu_truoc" else THU_TU_TEN)
         self.nhan_ai_var.set(cfg.is_truc_tiep if self.fanpage_nhan_ai else bool(cfg.nhan_ai))
         self.enabled_var.set(bool(cfg.enabled))
         self.method_menu.set(NHAN_API if cfg.method == "api" else NHAN_BROWSER)
@@ -1565,6 +1575,7 @@ class JobPanel(ctk.CTkFrame):
         except ValueError:
             pass
         cfg.delete_after = bool(self.delete_var.get())
+        self.auto.doi_thu_tu("cu_truoc" if self.thu_tu_menu.get() == THU_TU_CU else "ten")
         cfg.nhan_ai = bool(self.nhan_ai_var.get())
         cfg.enabled = bool(self.enabled_var.get())
         if self.fanpage_nhan_ai and cfg.nhan_ai:

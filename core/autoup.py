@@ -367,6 +367,9 @@ class AutoUpConfig:
     #: Token cua fanpage -- chi can khi dang bang Graph API.
     token: str = ""
     delete_after: bool = True
+    #: Thu tu lay bai trong thu muc: "ten" = theo ten (nhu Explorer sap Name), "cu_truoc" =
+    #: file co NGAY SUA cu nhat len truoc (Date modified; copy file van giu moc nay).
+    thu_tu: str = "ten"
     #: Video dai hon ngan nay GIAY thi BO QUA (khong mo trinh duyet). 0 = theo nen tang:
     #: X = 140s (acc thuong chi nhan <= 2:20), Facebook = khong gioi han. Acc X Premium dat so lon hon.
     video_toi_da_giay: int = 0
@@ -2202,8 +2205,22 @@ class AutoUploader:
         """[(vi tri 1-based, duong dan)] theo DUNG thu tu thu muc (nguoi dung nhin thay)."""
         ds = []
         for thu_muc in self._post_folders():
-            ds += list(fbupload.find_by_kind(thu_muc, self.effective_kind()))
+            mot = list(fbupload.find_by_kind(thu_muc, self.effective_kind()))
+            if self.config.thu_tu == "cu_truoc":
+                mot.sort(key=fbupload.ngay_sua)   # sort on dinh: cung gio thi giu thu tu ten
+            ds += mot
         return list(enumerate(ds, start=1))
+
+    def doi_thu_tu(self, moi: str) -> None:
+        """Doi thu tu lay bai. Con tro la VI TRI trong thu tu cu -> dua ve bai 1, khong thi
+        cac bai dung truoc no trong thu tu moi bi bo sot."""
+        if moi == self.config.thu_tu:
+            return
+        self.config.thu_tu = moi
+        self._vi_tri_bat_dau = 1
+        nhan = "video cũ trước (ngày sửa)" if moi == "cu_truoc" else "theo tên"
+        self.note(f"Thứ tự đăng: {nhan} — con trỏ về bài 1.", ok=True)
+        self.save()
 
     def thu_tu_bai(self, path: str) -> tuple:
         """(bai thu may, tong so bai) theo DUNG thu tu thu muc -- de bao "bài thứ 2 lỗi".

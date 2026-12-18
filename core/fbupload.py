@@ -288,6 +288,17 @@ def natural_key(name: str):
     return [int(p) if p.isdigit() else p.lower() for p in parts]
 
 
+def ngay_sua(path: str) -> float:
+    """Ngay sua (Date modified) cua file, de xep "video cu truoc". Chiu duong dan dai;
+    khong doc duoc thi xuong cuoi."""
+    for p in (path, "\\\\?\\" + os.path.abspath(path)) if os.name == "nt" else (path,):
+        try:
+            return os.path.getmtime(p)
+        except OSError:
+            continue
+    return float("inf")
+
+
 def chuan_thu_muc(folder: str) -> str:
     """Bo khoang trang + dau ngoac (" '') quanh duong dan nguoi dung dan vao. THUAN.
 
