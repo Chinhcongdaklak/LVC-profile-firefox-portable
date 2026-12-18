@@ -64,7 +64,7 @@ def test_lan_dau_kiem_it_bai_hon_lan_sau(so):
     assert nhan_ai.toi_da("page:1", so) == nhan_ai.LAN_SAU
 
 
-# ------------------------------------------------------------------ mô-đun theo acc
+# ------------------------------------------------------------------ mô-đun theo trang đã chọn ở tab Auto fanpage
 class Manager:
     def __init__(self, dang_mo=()):
         self.dang_mo = set(dang_mo)
@@ -91,56 +91,64 @@ def modun(monkeypatch, so):
             raise fbbusiness.BusinessError("trang không phản hồi")
         return {f"{page_id or 'cn'}-1": "da_bat", f"{page_id or 'cn'}-2": "co_san"}
 
+    def cam(cookie):
+        raise AssertionError("chỉ kiểm trang được giao, không tự lấy mọi page của acc")
+
     monkeypatch.setattr(fbbusiness, "kiem_nhan_ai", kiem)
-    monkeypatch.setattr(fbpage, "list_managed_pages",
-                        lambda cookie: ([{"id": "hong", "name": "Hỏng"}, {"id": "p2", "name": "Page 2"}], ""))
+    monkeypatch.setattr(fbpage, "list_managed_pages", cam)
     return SimpleNamespace(m=kiem_nhan_ai, goi=goi, so=so)
-
-
-def _chay(modun, accs, manager=None, **tham_so):
-    from core.modun import NguCanh
-    nc = NguCanh(manager=manager or Manager(), store=None, so_luong=2)
-    return modun.m.chay(nc, accs, dict(tham_so, so_ghi=modun.so))
 
 
 def _acc(i):
     return SimpleNamespace(id=i, cookie="c_user=" + i)
 
 
-def test_ca_nhan_truoc_roi_tung_page_loi_mot_page_khong_dung(modun):
-    kq = _chay(modun, [_acc("1")])
-    assert [g[1] for g in modun.goi] == ["", "hong", "p2"]
-    assert kq.ok == ["1"] and not kq.loi
-    assert "Hỏng" in kq.ghi_chu or "Hỏng" in json.dumps(kq.du_lieu, ensure_ascii=False)
-    assert sorted(nhan_ai.da_kiem("acc:1", modun.so)) == ["cn-1", "cn-2"]
+def _trang(job, acc, page="", ten=""):
+    return {"job": job, "acc": acc, "page": page, "ten": ten or job}
+
+
+def _chay(modun, trang, manager=None, **tham_so):
+    from core.modun import NguCanh
+    accs = {}
+    for t in trang:
+        accs.setdefault(t["acc"], _acc(t["acc"]))
+    nc = NguCanh(manager=manager or Manager(), store=None, so_luong=2)
+    return modun.m.chay(nc, list(accs.values()), dict(tham_so, so_ghi=modun.so, trang=trang))
+
+
+def test_chi_kiem_dung_trang_duoc_giao_loi_mot_trang_khong_dung(modun):
+    kq = _chay(modun, [_trang("j1", "1", "hong"), _trang("j2", "1", "p2"), _trang("j3", "1")])
+    assert [g[1] for g in modun.goi] == ["hong", "p2", ""]          # cùng acc: lần lượt theo thứ tự
+    assert kq.du_lieu["j1"].startswith("lỗi") and "trang không phản hồi" in kq.du_lieu["j1"]
+    assert kq.du_lieu["j2"] == kq.du_lieu["j3"] == "kiểm 2, bật 1, có sẵn 1"
     assert sorted(nhan_ai.da_kiem("page:p2", modun.so)) == ["p2-1", "p2-2"]
+    assert sorted(nhan_ai.da_kiem("acc:1", modun.so)) == ["cn-1", "cn-2"]
     assert nhan_ai.da_kiem("page:hong", modun.so) == []
 
 
 def test_lan_sau_dua_so_da_kiem_cho_agent(modun):
-    _chay(modun, [_acc("1")])
+    _chay(modun, [_trang("j", "1", "p2")])
     modun.goi.clear()
-    _chay(modun, [_acc("1")])
-    ca_nhan = modun.goi[0]
-    assert sorted(ca_nhan[2]) == ["cn-1", "cn-2"] and ca_nhan[3] == nhan_ai.LAN_SAU
+    _chay(modun, [_trang("j", "1", "p2")])
+    assert sorted(modun.goi[0][2]) == ["p2-1", "p2-2"] and modun.goi[0][3] == nhan_ai.LAN_SAU
 
 
 def test_bo_qua_acc_dang_mo_trinh_duyet(modun):
-    kq = _chay(modun, [_acc("1"), _acc("2")], manager=Manager(dang_mo={"1"}))
+    kq = _chay(modun, [_trang("a", "1", "p1"), _trang("b", "2", "p2")], manager=Manager(dang_mo={"1"}))
     assert {g[0] for g in modun.goi} == {"2"}
-    assert [i for i, _ in kq.loi] == ["1"] and "đang mở" in kq.loi[0][1]
+    assert "đang mở" in kq.du_lieu["a"] and [i for i, _ in kq.loi] == ["1"]
 
 
 def test_bo_qua_acc_job_dang_giu_khoa(modun):
     khoa = threading.Lock()
     khoa.acquire()
-    kq = _chay(modun, [_acc("1")], khoa_acc=lambda i: [khoa])
-    assert modun.goi == [] and "đang bận" in kq.loi[0][1]
+    kq = _chay(modun, [_trang("a", "1", "p1")], khoa_acc=lambda i: [khoa])
+    assert modun.goi == [] and "đang bận" in kq.du_lieu["a"]
 
 
 def test_chay_xong_tra_khoa(modun):
     khoa = threading.Lock()
-    _chay(modun, [_acc("1")], khoa_acc=lambda i: [khoa])
+    _chay(modun, [_trang("a", "1", "p1")], khoa_acc=lambda i: [khoa])
     assert khoa.acquire(blocking=False)
 
 

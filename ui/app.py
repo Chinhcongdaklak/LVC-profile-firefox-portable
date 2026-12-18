@@ -1156,7 +1156,6 @@ class App(ctk.CTk):
         self._menu.add_command(label="🗑 Xoá profile (giữ acc)", command=self.delete_profiles)
         self._menu.add_command(label="💼 Bật chế độ chuyên nghiệp",
                                command=self.enable_professional_selected)
-        self._menu.add_command(label="🤖 Kiểm nhãn AI", command=self.kiem_nhan_ai_selected)
         # Doi User Agent: mot muc con moi category (iOS/Android/TV/Mac/Win...)
         from core import useragent as _ua
         ua_menu = self._make_menu(self._menu)
@@ -2595,7 +2594,7 @@ class App(ctk.CTk):
     # ------------------------------------------------------------------
     def goi_modun(self, ma: str, accs: list, *, done_message: str = "",
                   so_luong: Optional[int] = None, tieu_de: str = "", khoa: bool = True,
-                  tu_tao_profile: bool = False, **tham_so) -> None:
+                  tu_tao_profile: bool = False, sau: Optional[Callable] = None, **tham_so) -> None:
         """Chay mo-dun ``ma`` (core/modun) tren ``accs`` o luong nen, khoa per-acc.
 
         Dung NguCanh tu App (manager/store/settings, log=set_status, post=_post, so_luong
@@ -2603,6 +2602,8 @@ class App(ctk.CTk):
         ve lai bang; co loi tung acc -> hop thoai tom tat. Lenh menu chi con 1 dong goi ham nay.
         ``khoa=False``: tac vu khong dung profile (vd test proxy) -> khong khoa acc, chay song song
         voi moi thu (nhung mo-dun van nhan du ``accs``).
+
+        ``sau(kq)``: goi o luong nen khi mo-dun chay xong (vd ghi ket qua vao nhat ky tung trang).
 
         ``tu_tao_profile=True``: acc CHUA co profile -> tu tao (mo-dun tao_profile) TRUOC khi
         chay mo-dun chinh (yeu cau nguoi dung 2026-09-17). Danh cho cac mo-dun tu loc acc theo
@@ -2636,6 +2637,8 @@ class App(ctk.CTk):
                                 parent=self))
                         return
             kq = modun_module.chay(ma, nc, accs_chay, **tham_so)
+            if sau is not None:
+                sau(kq)
             for i, ly in loi_tao:
                 kq.them_loi(i, f"tạo profile lỗi: {ly}")
             try:
@@ -2673,7 +2676,7 @@ class App(ctk.CTk):
             "dang_nhap_cookie": self.relogin_cookie, "dang_nhap_web": self.login_web_selected,
             "tao_profile": self.create_profiles, "check_tuong": self.check_walls,
             "bat_chuyen_nghiep": self.enable_professional_selected,
-            "kiem_nhan_ai": self.kiem_nhan_ai_selected,
+            "kiem_nhan_ai": lambda: self.mo_tab_fanpage("🌐 Công khai"),   # chuột phải trang trong tab
             "mo_profile": self.open_profiles, "dong_profile": self.close_profiles,
             "xoa_acc": self.delete_accounts, "doi_proxy": self.change_proxy,
             "check_proxy": self.check_proxies, "khop_mui_gio": self.match_identities,
@@ -3660,19 +3663,26 @@ class App(ctk.CTk):
         self.goi_modun("bat_chuyen_nghiep", selected, so_luong=workers,
                        tieu_de="Chế độ chuyên nghiệp", tu_tao_profile=True)
 
-    def kiem_nhan_ai_selected(self) -> None:
-        """Kiểm nhãn AI cho bài mới trên trang cá nhân + các fanpage của acc đang chọn (người dùng chốt 18/12)."""
-        selected = self._require_selection()
-        if not selected:
-            return
-        workers = min(self._so_luong(), len(selected))
-        if not messagebox.askyesno(
-                "Kiểm nhãn AI",
-                f"Kiểm nhãn AI cho {len(selected)} acc ({workers} luồng cùng lúc)?\n"
-                "Tool mở trình duyệt từng acc, đi trang cá nhân rồi từng fanpage acc quản lý: bài video "
-                "chưa có nhãn AI thì sửa bài, bật nhãn rồi lưu. Lần đầu xét 30 bài gần nhất mỗi trang, "
-                "các lần sau chỉ xét bài mới.\nAcc đang mở trình duyệt hoặc đang đăng bài sẽ bỏ qua.",
-                parent=self):
+    def kiem_nhan_ai_trang(self, trang: list) -> None:
+        """Kiểm nhãn AI cho các trang chọn ở tab Auto fanpage (người dùng chốt 18/12).
+
+        ``trang``: [{"job", "acc", "page" ("" = trang cá nhân), "ten"}]. Kết quả ghi vào nhật ký của
+        chính từng trang để biết page nào, acc nào.
+        """
+        def nhat_ky(job_id: str, chu: str, ok: bool) -> None:
+            job = self.autoup.get(job_id)
+            if job is not None:
+                job.note(f"Kiểm nhãn AI: {chu}", ok=ok)
+
+        accs, dung = {}, []
+        for t in trang:
+            acc = self.store.get(str(t["acc"]))
+            if acc is None:
+                nhat_ky(t["job"], "chưa chọn acc / acc không còn trong danh sách", False)
+                continue
+            accs.setdefault(acc.id, acc)
+            dung.append(t)
+        if not dung:
             return
 
         def khoa_acc(i: str) -> list:
@@ -3680,8 +3690,12 @@ class App(ctk.CTk):
             return [ql._acc_lock(i) for ql in (getattr(self, "autoup", None), getattr(self, "autoup_x", None))
                     if ql is not None]
 
-        self.goi_modun("kiem_nhan_ai", selected, so_luong=workers, tieu_de="Kiểm nhãn AI",
-                       khoa_acc=khoa_acc)
+        def sau(kq) -> None:
+            for job_id, chu in kq.du_lieu.items():
+                nhat_ky(job_id, chu, chu.startswith("kiểm") or chu == "0 bài mới")
+
+        self.goi_modun("kiem_nhan_ai", list(accs.values()), so_luong=min(self._so_luong(), len(accs)),
+                       tieu_de="Kiểm nhãn AI", khoa_acc=khoa_acc, trang=dung, sau=sau)
 
     def check_proxies(self) -> None:
         """Test proxy cua cac acc dang chon, ghi Live/Die vao cot "Trang thai".

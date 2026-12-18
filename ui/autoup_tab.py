@@ -2933,6 +2933,8 @@ class AutoUpTab(ctk.CTkFrame):
         if any(self._co_thong_ke(j) for j in (self.manager.get(i) for i in ds) if j is not None)                 and hasattr(self.app, "cap_nhat_thong_ke_page"):
             menu.add_command(label="📈 Cập nhật follow / view ngay" + duoi,
                              command=lambda d=list(ds): self.app.cap_nhat_thong_ke_page(set(d), bao=True))
+        if self._co_nhan_ai() and hasattr(self.app, "kiem_nhan_ai_trang"):
+            menu.add_command(label="🤖 Kiểm nhãn AI" + duoi, command=lambda d=list(ds): self._kiem_nhan_ai(d))
 
         cac_tab = self.manager.cac_tab(self.kind)
         if len(cac_tab) > 1:
@@ -3151,6 +3153,35 @@ class AutoUpTab(ctk.CTkFrame):
     def _nhan_loai(self) -> str:
         return {"group": "nhóm", "lich": "trang đặt lịch",
                 "canhan": "trang cá nhân"}.get(self.kind, "fanpage")
+
+    def _co_nhan_ai(self) -> bool:
+        """Kiểm nhãn AI: chỉ tab Facebook Công khai / Đặt lịch (fanpage) và Trang cá nhân."""
+        return getattr(self.manager, "platform", "fb") == "fb" and self.kind in ("page", "lich", "canhan")
+
+    def _kiem_nhan_ai(self, ids: list) -> None:
+        """Gom trang đang chọn -> App.kiem_nhan_ai_trang. Fanpage: page_id của trang; Trang cá nhân: page rỗng."""
+        trang = []
+        for i in ids:
+            job = self.manager.get(i)
+            if job is None:
+                continue
+            acc = job.pick_account() or str(job.config.account_id or "")
+            page = "" if self.kind == "canhan" else str(getattr(job.config, "page_id", "") or "").strip()
+            if self.kind != "canhan" and not page:
+                job.note("Kiểm nhãn AI: trang chưa có ID fanpage", ok=False)
+                continue
+            trang.append({"job": i, "acc": acc, "page": page, "ten": job.name})
+        if not trang:
+            return
+        if not messagebox.askyesno(
+                "Kiểm nhãn AI",
+                f"Kiểm nhãn AI cho {len(trang)} trang?\n"
+                "Tool mở trình duyệt của acc từng trang, lướt bài mới: bài video chưa có nhãn AI thì sửa bài, "
+                "bật nhãn rồi lưu. Lần đầu xét 30 bài gần nhất, các lần sau chỉ xét bài mới.\n"
+                "Acc đang mở trình duyệt hoặc đang đăng bài sẽ bỏ qua. Kết quả ghi vào nhật ký từng trang.",
+                parent=self):
+            return
+        self.app.kiem_nhan_ai_trang(trang)
 
     def _co_thong_ke(self, job) -> bool:
         """Chi trang FANPAGE / DAT LICH cua Facebook co page_id moi co so follow / view."""
